@@ -18,7 +18,7 @@ Repite lo que oye, publica dónde estás y aguanta solo en el monte.
 [![Red: LoRa APRS 433,775 MHz](https://img.shields.io/badge/red-LoRa%20APRS%20433%2C775%20MHz-2ea44f)](#-ficha-técnica)
 [![Licencia GPL v3](https://img.shields.io/badge/licencia-GPL%20v3-blue)](LICENSE)
 
-[Pantallas](#-así-se-ve) · [Qué hace](#-qué-hace) · [¿Es para mi placa?](#-es-para-mi-placa) · [Instalar](#-instalar) · [Guiado](#-guiado-y-vuelta-a-casa-t-echo) · [App Android](#-la-app-android) · [Manuales](#-manuales) · [English](#-english)
+[Pantallas](#-así-se-ve) · [Qué hace](#-qué-hace) · [Resiliencia](#%EF%B8%8F-aguanta-solo-en-el-monte) · [Control remoto](#%EF%B8%8F-control-remoto-por-radio) · [¿Es para mi placa?](#-es-para-mi-placa) · [Instalar](#-instalar) · [Guiado](#-guiado-y-vuelta-a-casa-t-echo) · [App Android](#-la-app-android) · [Manuales](#-manuales) · [English](#-english)
 
 </div>
 
@@ -71,7 +71,8 @@ Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale 
 | :--- | :--- |
 | 🔁 **Repetidor** | Repite a los demás con tu indicativo en la ruta. Sin duplicados y con lista de indicativos que no quieres repetir. |
 | 📍 **Rastreador** | Emite más si vas rápido y menos si vas despacio. Marca los giros. Perfiles de a pie, bici y coche. |
-| ☀️ **Aguanta con el sol** | Con la batería baja avisa por radio y se duerme. Cuando el panel la recupera, despierta solo. |
+| ☀️ **Aguanta con el sol** | Con la batería baja avisa por radio y se duerme. Cuando el panel la recupera, despierta solo. [Cómo lo hace](#%EF%B8%8F-aguanta-solo-en-el-monte). |
+| 🎛️ **Control remoto** | Pregúntale cómo está o cámbiale ajustes con un mensaje APRS. [Las órdenes](#%EF%B8%8F-control-remoto-por-radio). |
 | 🧭 **Guiado** (T-Echo) | Te lleva por una ruta GPX o te devuelve por donde has venido. |
 | 🌦️ **Tiempo y telemetría** | Con un sensor, sale en aprs.fi como estación meteorológica, con sus gráficas. |
 | ✉️ **Mensajes** | Mensajes con acuse y reintentos, boletines y objetos en el mapa de los demás. |
@@ -103,6 +104,81 @@ Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale 
 [Todas las funciones, en una lista](docs/FUNCIONES.md).
 
 </details>
+
+## 🛡️ Aguanta solo en el monte
+
+Un repetidor en una cumbre no puede fallar: si se queda colgado o pierde la configuración, toca subir a pie. Buena parte de esto viene de [NavaTastic](https://github.com/EA2OY/NavaTastic), nuestro firmware para repetidores solares de Meshtastic.
+
+☀️ **Vuelve solo con el sol.** Con la batería agotada no se apaga de golpe: avisa por radio, lo desconecta todo y se duerme con unos **0,4 mA** (medido en la Faketec). Un circuito del propio chip vigila la tensión y lo despierta cuando el panel la ha recuperado de verdad.
+
+| Batería | Qué hace el nodo | Qué se ve en el mapa |
+| :--- | :--- | :--- |
+| 🟢 **Bien** | Trabaja normal | Su baliza, con la tensión |
+| 🟡 **Baja** | Sigue trabajando y avisa | `BAT BAJA` |
+| 🟠 **Por debajo del corte** | Se asegura durante casi 3 minutos | `DORMIR` |
+| 🔴 **Agotada** | Se despide y se duerme | `DURMIENDO HASTA EL SOL` |
+| ☀️ **Recuperada** | Despierta y vuelve al trabajo | `NODO ONLINE` |
+
+🔋 **No se duerme por una medida falsa.** La propia radio mete ruido en el medidor de batería. Por eso hacen falta **8 lecturas bajas seguidas, una cada 20 segundos**. Con una sola buena, vuelve a contar desde cero.
+
+⏰ **Siempre tiene forma de despertar.** Si el circuito que vigila la tensión no se pudiera preparar, no se apaga del todo: duerme 15 minutos y lo vuelve a intentar.
+
+💾 **Un corte de luz no le borra la configuración.** Guarda **dos copias**, cada una con su comprobación, y al grabar nunca toca la buena. Si una se estropea, usa la otra. Y con la batería por debajo de 3 V no escribe los ajustes, que es cuando la memoria se corrompe.
+
+🧾 **El registro de viaje también sobrevive** a los cortes, y se recicla solo al llenarse.
+
+🪪 **No pierde su nombre.** Al volver a los valores de fábrica conserva el indicativo, los operadores autorizados y el control remoto.
+
+<details>
+<summary><b>Las tensiones de cada placa</b></summary>
+
+<br>
+
+| Placa | Se duerme por debajo de | Despierta por encima de |
+| :--- | :--- | :--- |
+| Faketec + HT-RA62 | 3,40 V | 3,71 V |
+| Faketec + E22P-433M30S | 3,50 V | 3,71 V |
+| T-Echo y T-Echo Plus | 3,20 V | 3,40 V |
+
+Son las de fábrica y se cambian en el configurador. En la Faketec sirven igual para litio y para 3 pilas NiMH. Enchufado al USB no se duerme nunca.
+
+</details>
+
+> [!NOTE]
+> **En la próxima versión** (escrito, sin probar en las placas): un vigilante que reinicia el nodo si se queda colgado 2 minutos, otro que reinicia el GPS si deja de responder y, en la Faketec, la radio se recupera sola si falla.
+
+## 🎛️ Control remoto por radio
+
+Con un simple **mensaje APRS** manejas el nodo desde lejos, sin cable y sin subir al monte. Vale cualquier equipo o programa de APRS que mande mensajes y llegue al nodo por radio. **Viene apagado.**
+
+**Para activarlo:** en el configurador, enciende el control por radio y escribe en la lista de operadores los indicativos que pueden mandar. Luego manda al nodo un mensaje con la orden, y te contesta con otro.
+
+| Mensaje | Qué hace |
+| :--- | :--- |
+| `ping` | Comprobar que te oye |
+| `status` · `bat` | Cómo está y cómo va de batería |
+| `rxlog` | Qué ha oído últimamente |
+| `beacon` | Mandar su baliza ahora |
+| `mute` · `unmute` | Callarlo o devolverle la voz. Callado, sigue escuchando |
+| `set <ajuste> <valor>` | Cambiar un ajuste. Por ejemplo, `set digiMode 1` |
+| `reboot confirm` | Reiniciarlo |
+| `factory_reset confirm` | Valores de fábrica, conservando indicativo y operadores |
+| `help` | La lista de órdenes |
+
+Los nombres de los ajustes están en el [protocolo](docs/protocol_config_v1.md).
+
+> [!CAUTION]
+> **La b164 solo mira el indicativo de quien manda**, y en APRS cualquiera puede escribir el de otro. Actívalo solo donde lo necesites. Y cuidado al cambiar la frecuencia o la potencia a distancia: puedes dejarlo sordo hasta que subas.
+
+**Lo que viene en la próxima versión.** Está escrito y probado en el PC, pero **falta compilarlo y probarlo en las placas**:
+
+| | |
+| :--- | :--- |
+| 🔐 **Órdenes con clave** | Lo que cambia algo irá firmado. Nadie podrá mandar con tu indicativo ni repetir una orden grabada |
+| ⏪ **Cambios a prueba** | Frecuencia, potencia, modo o tensiones durarán 10 minutos. Si no los confirmas, se deshacen solos |
+| 🪪 **Cambiar el indicativo a distancia** | También a prueba, y se confirma llamando al nuevo |
+| 🌩️ **Dormirlo un rato** | `storm 60` lo dormirá una hora, por si viene tormenta |
+| 📱 **Desde la app** | Con el móvil enchufado a otro nodo |
 
 ## 🔎 ¿Es para mi placa?
 
@@ -242,7 +318,7 @@ En la pantalla tienes una flecha, el dibujo de la ruta, cuánto te desvías y cu
 - **En el menú de la Faketec no se puede borrar una letra.** Escribe los textos desde el configurador.
 - **«Fijar coords»** guarda la posición antes de los 20 segundos que debería esperar. Mejor úsalo cuando el GPS lleve un rato con buena señal.
 - **Si el canal está ocupado** cuando toca la baliza del repetidor, se pierde hasta la siguiente.
-- **El control remoto por radio** solo mira el indicativo, y un indicativo se puede imitar. Si no lo necesitas, déjalo apagado.
+- **El control remoto** solo mira el indicativo, y se puede imitar. [Más detalles](#%EF%B8%8F-control-remoto-por-radio).
 
 **En camino.** Todo eso está ya corregido en el código de la próxima versión, junto con un menú del T-Echo más sencillo, mensajes que se contestan desde la pantalla y control remoto con clave. **Falta compilarlo y probarlo en las placas**, así que todavía no está publicado.
 
@@ -312,6 +388,38 @@ Licencia **[GPL v3](LICENSE)**, **sin garantía de ningún tipo**. [Avisos de te
 - ✉️ **Messages** with acks, bulletins and objects.
 - 💾 **Trip log** exported as GPX, KML or CSV.
 - 🔌 **USB TNC**, KISS or TNC2.
+
+**Built to be left alone**
+
+- ☀️ **Solar recovery.** On low battery it says goodbye over the air (`DURMIENDO HASTA EL SOL`, "sleeping until the sun"), drops to about 0.4 mA (measured on the Faketec) and wakes up by itself when the voltage recovers (`NODO ONLINE`).
+- 🔋 **No false shutdowns.** It takes 8 low readings in a row, 20 seconds apart. One good reading starts the count again.
+- ⏰ **It can always wake up.** If the voltage comparator cannot be armed, it sleeps for 15 minutes and tries again instead of switching off.
+- 💾 **Two copies of the settings**, each with its own checksum. A power cut while saving leaves the previous one intact, and settings are never written below 3 V.
+- 🪪 **A factory reset keeps** the callsign, the operator list and remote control.
+
+| Board | Sleeps below | Wakes above |
+| :--- | :--- | :--- |
+| Faketec + HT-RA62 | 3.40 V | 3.71 V |
+| Faketec + E22P-433M30S | 3.50 V | 3.71 V |
+| T-Echo and T-Echo Plus | 3.20 V | 3.40 V |
+
+**Remote control over the air**
+
+Send the node a plain **APRS message** and it answers with another one. It is off by default: turn it on in the configurator and list the callsigns allowed to use it.
+
+| Message | What it does |
+| :--- | :--- |
+| `ping` · `status` · `bat` · `rxlog` | Is it there, how is it, battery, last stations heard |
+| `beacon` | Send its beacon now |
+| `mute` · `unmute` | Stop or resume transmitting. It keeps listening |
+| `set <key> <value>` | Change a setting, for example `set digiMode 1` ([keys](docs/protocol_config_v1.md)) |
+| `reboot confirm` | Restart it |
+| `factory_reset confirm` | Factory values, keeping callsign and operators |
+
+> [!CAUTION]
+> **b164 only checks the sender's callsign, which anyone can fake.** Enable it only where you need it, and be careful when changing frequency or power remotely.
+
+**Coming next** (written and tested on a PC, not yet built or tested on hardware): signed commands with a key, risky changes that undo themselves after 10 minutes unless you confirm them, remote callsign change, timed sleep for storms, and a watchdog that restarts a hung node.
 
 **Install**
 
