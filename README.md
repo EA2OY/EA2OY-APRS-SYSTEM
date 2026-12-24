@@ -23,7 +23,7 @@ Repite lo que oye, publica dónde estás y aguanta solo en el monte.
 </div>
 
 > [!WARNING]
-> **Es una versión alpha.** Está probada en el aire con la Faketec + HT-RA62 y con el T-Echo Plus. Las otras dos placas compilan, pero tienen cosas sin comprobar: mira [cómo va cada una](#-es-para-mi-placa).
+> **Es una versión alpha.** Está probada en el aire con la Faketec + HT-RA62, y grabada y comprobada en un T-Echo Plus. Las otras dos placas compilan, pero tienen cosas sin comprobar: mira [cómo va cada una](#-es-para-mi-placa).
 > Hace falta **licencia de radioaficionado**, y **no transmitas nunca sin antena**.
 
 Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale en mapas como [aprs.fi](https://aprs.fi). **Kacho System** convierte una placa pequeña y barata en un nodo de esa red. Déjalo en un tejado con un panel solar y repetirá a los demás. Mételo en la mochila y dirá por dónde vas.
