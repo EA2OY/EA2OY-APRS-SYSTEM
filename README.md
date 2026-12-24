@@ -23,7 +23,7 @@ Repite lo que oye, publica dónde estás y aguanta solo en el monte.
 </div>
 
 > [!WARNING]
-> **Es una versión alpha.** Está probada en el aire con la Faketec + HT-RA62, y grabada y comprobada en un T-Echo Plus. Las otras dos placas compilan, pero tienen cosas sin comprobar: mira [cómo va cada una](#-es-para-mi-placa).
+> **Es una versión alpha.** Está probada en el aire con la Faketec + HT-RA62, el T-Echo y el T-Echo Plus. La Faketec con el módulo E22P compila, pero está sin probar: mira [cómo va cada una](#-es-para-mi-placa).
 > Hace falta **licencia de radioaficionado**, y **no transmitas nunca sin antena**.
 
 Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale en mapas como [aprs.fi](https://aprs.fi). **Kacho System** convierte una placa pequeña y barata en un nodo de esa red. Déjalo en un tejado con un panel solar y repetirá a los demás. Mételo en la mochila y dirá por dónde vas.
@@ -109,8 +109,8 @@ Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale 
 | Placa | ¿Sirve? | Cómo va |
 | :--- | :--- | :--- |
 | ✅ **Faketec V1 a V6 + HT-RA62** | Sí | Probada en el aire |
-| ✅ **LilyGO T-Echo Plus** | Sí | Grabada y probada. Falta probar el guiado andando por la calle |
-| ⚠️ **LilyGO T-Echo** | Sí | Probada con una versión anterior. La b164 está sin comprobar en este modelo |
+| ✅ **LilyGO T-Echo Plus** | Sí | Probada en el aire. Falta probar el guiado andando por la calle |
+| ✅ **LilyGO T-Echo** | Sí | Probada en el aire. Falta probar el guiado andando por la calle |
 | ⚠️ **Faketec / ProMicro + E22P-433M30S** (1 W) | Sí | Compila. Sin probar en la placa |
 | ⛔ **Placas ESP32** (Heltec, TTGO, T-Beam) | No | Para esas mira el [firmware de CA2RXU](https://github.com/richonguzman/LoRa_APRS_iGate) |
 
@@ -297,8 +297,8 @@ Licencia **[GPL v3](LICENSE)**, **sin garantía de ningún tipo**. [Avisos de te
 | Board | Status |
 | :--- | :--- |
 | ✅ **Faketec V1 to V6 + HT-RA62** | Tested on the air |
-| ✅ **LilyGO T-Echo Plus** | Flashed and tested. Route guidance still needs an outdoor test |
-| ⚠️ **LilyGO T-Echo** | Tested with an earlier build, b164 not checked on this model yet |
+| ✅ **LilyGO T-Echo Plus** | Tested on the air. Route guidance still needs an outdoor test |
+| ✅ **LilyGO T-Echo** | Tested on the air. Route guidance still needs an outdoor test |
 | ⚠️ **Faketec / ProMicro + E22P-433M30S** (1 W) | Builds, untested on hardware |
 | ⛔ **ESP32 boards** | Not supported. See [CA2RXU's firmware](https://github.com/richonguzman/LoRa_APRS_iGate) |
 
