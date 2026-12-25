@@ -351,16 +351,20 @@ En la pantalla tienes una flecha, el dibujo de la ruta, cuánto te desvías y cu
 
 ## 📱 La app Android
 
-**APRS LoRa EA2OY** hace desde el móvil lo mismo que el configurador: ver el estado, cambiar ajustes, mandar una baliza, cargar una ruta y actualizar el firmware. Lleva el manual dentro, para leerlo sin cobertura.
+**APRS LoRa EA2OY** hace desde el móvil lo mismo que el configurador: ver el estado, cambiar ajustes, mandar una baliza, cargar una ruta y actualizar el firmware. También enseña las estaciones que oye el nodo, con distancia y rumbo. Lleva el manual dentro, para leerlo sin cobertura.
 
-[![Descargar la app](https://img.shields.io/badge/App%20Android%200.8.3-Descargar%20APK-32d77b?style=for-the-badge&logo=android&logoColor=white)](apk/APRS_LoRa_EA2OY_0.8.3-fase6.apk)
+<p align="center"><img src="docs/img/app.png" alt="La app: el nodo, las estaciones oídas y los ajustes" width="820"><br><sub>Capturas de una simulación, con datos inventados.</sub></p>
+
+[![Descargar la app](https://img.shields.io/badge/App%20Android%200.9.0-Descargar%20APK-32d77b?style=for-the-badge&logo=android&logoColor=white)](apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk)
 
 - **Se conecta con un cable USB-C a USB-C.** Este firmware no tiene Bluetooth.
 - **Es una versión de pruebas**, fuera de la tienda y con firma de desarrollo. Android te avisará al instalarla.
-- **Todavía es la de la b164**: lleva dentro ese firmware y no conoce los ajustes nuevos.
+- **La 0.9.0 es nueva y está sin probar en un teléfono.** Solo ha pasado pruebas en el PC. Si algo falla, [cuéntalo](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/issues).
+- **Si tienes la 0.8.3, actualiza**: en Ajustes y Acciones no llegaban las respuestas del nodo. Se instala encima.
+- **Lleva dentro la b164 y la b167** para los T-Echo y las Faketec. Las ESP32 se graban desde el ordenador.
 - **No manda nada a ningún servidor.** Solo habla con el nodo que le enchufes.
 
-<sub>SHA-256: `05372321197F61E2B2E0C8840A32098CDEC6D552DF2876544EC4346BFED76D7C` · 7,6 MB</sub>
+<sub>SHA-256: `1D619A26D01B9E27898A0140B50D7E9F630089856F04ABD1872EDAC97A342812` · 9,2 MB</sub>
 
 ## 📚 Manuales
 
@@ -506,7 +510,7 @@ Send the node a plain **APRS message** and it answers with another one. It is of
 
 Open [Espressif's web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge, connect, press **Erase Flash** if the board had other firmware, set the address to **`0x0`**, pick your `.bin` from [`firmware/release`](firmware/release) and press **Program**. Fit the antenna first.
 
-There is also an [Android app](apk/APRS_LoRa_EA2OY_0.8.3-fase6.apk) (test build, still based on b164) that works over a USB-C to USB-C cable. This firmware has no Bluetooth.
+There is also an [Android app](apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk) (0.9.0, a new test build not yet tried on a real phone; it fixes 0.8.3, where Settings and Actions never got the node's replies) that works over a USB-C to USB-C cable. This firmware has no Bluetooth.
 
 <details>
 <summary><b>Words you will see on the T-Echo screen</b></summary>
