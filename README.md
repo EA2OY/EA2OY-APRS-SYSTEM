@@ -10,15 +10,18 @@ Repite lo que oye, publica dónde estás y aguanta solo en el monte.
 
 [![Descargar el firmware](https://img.shields.io/badge/Firmware-Descargar-32d77b?style=for-the-badge&logo=github&logoColor=white)](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/flasher.html)
 [![Configurador web](https://img.shields.io/badge/Configurador-Abrir-1fa0b8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/)
+[![App Android](https://img.shields.io/badge/App%20Android-Descargar-3ddc84?style=for-the-badge&logo=android&logoColor=white)](#-la-app-android)
 [![Manual de usuario](https://img.shields.io/badge/Manual-PDF-f0a63a?style=for-the-badge&logo=readthedocs&logoColor=white)](assets/Manual_Kacho_System.pdf)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Invítame%20a%20un%20café-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/ea2oy)
 
 [![Estado: alpha](https://img.shields.io/badge/estado-alpha-c0392b)](#-estado)
 [![Placas: nRF52840 y ESP32](https://img.shields.io/badge/placas-nRF52840%20·%20ESP32-555)](#-es-para-mi-placa)
 [![Red: LoRa APRS 433,775 MHz](https://img.shields.io/badge/red-LoRa%20APRS%20433%2C775%20MHz-2ea44f)](#-ficha-técnica)
+[![App: Android 8 o posterior](https://img.shields.io/badge/app-Android%208%20o%20posterior-3ddc84)](#-la-app-android)
+[![Estrellas](https://img.shields.io/github/stars/EA2OY/EA2OY-APRS-SYSTEM?label=estrellas&color=ffd35c)](https://github.com/EA2OY/EA2OY-APRS-SYSTEM)
 [![Licencia GPL v3](https://img.shields.io/badge/licencia-GPL%20v3-blue)](LICENSE)
 
-[Pantallas](#-así-se-ve) · [Qué hace](#-qué-hace) · [iGate y WiFi](#-igate-y-configuración-por-wifi-esp32) · [Resiliencia](#%EF%B8%8F-aguanta-solo-en-el-monte) · [Control remoto](#%EF%B8%8F-control-remoto-por-radio) · [¿Es para mi placa?](#-es-para-mi-placa) · [Instalar](#-instalar) · [Guiado](#-guiado-y-vuelta-a-casa-t-echo) · [App Android](#-la-app-android) · [Manuales](#-manuales) · [English](#-english)
+[Pantallas](#-así-se-ve) · [Qué hace](#-qué-hace) · [iGate y WiFi](#-igate-y-configuración-por-wifi-esp32) · [Resiliencia](#%EF%B8%8F-aguanta-solo-en-el-monte) · [Control remoto](#%EF%B8%8F-control-remoto-por-radio) · [¿Es para mi placa?](#-es-para-mi-placa) · [Instalar](#-instalar) · [Guiado](#-guiado-y-vuelta-a-casa-t-echo) · [App Android](#-la-app-android) · [Manuales](#-manuales) · [Apoyar](#-apoyo-voluntario) · [English](#-english)
 
 </div>
 
@@ -351,18 +354,59 @@ En la pantalla tienes una flecha, el dibujo de la ruta, cuánto te desvías y cu
 
 ## 📱 La app Android
 
-**APRS LoRa EA2OY** hace desde el móvil lo mismo que el configurador: ver el estado, cambiar ajustes, mandar una baliza, cargar una ruta y actualizar el firmware. También enseña las estaciones que oye el nodo, con distancia y rumbo. Lleva el manual dentro, para leerlo sin cobertura.
+**Maneja el nodo desde el móvil, por cable y sin cobertura.** Hace falta porque los navegadores del móvil no dejan usar el configurador web por USB.
 
-<p align="center"><img src="docs/img/app.png" alt="La app: el nodo, las estaciones oídas y los ajustes" width="820"><br><sub>Capturas de una simulación, con datos inventados.</sub></p>
+<div align="center">
 
-[![Descargar la app](https://img.shields.io/badge/App%20Android%200.9.0-Descargar%20APK-32d77b?style=for-the-badge&logo=android&logoColor=white)](apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk)
+[![Descargar la app](https://img.shields.io/badge/App%20Android%200.9.0-Descargar%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/raw/main/apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk)
+[![Dudas y fallos](https://img.shields.io/badge/Dudas%20y%20fallos-Cuéntamelos-555?style=for-the-badge&logo=github&logoColor=white)](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/issues)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Invítame%20a%20un%20café-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/ea2oy)
 
-- **Se conecta con un cable USB-C a USB-C.** Este firmware no tiene Bluetooth.
-- **Es una versión de pruebas**, fuera de la tienda y con firma de desarrollo. Android te avisará al instalarla.
-- **La 0.9.0 es nueva y está sin probar en un teléfono.** Solo ha pasado pruebas en el PC. Si algo falla, [cuéntalo](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/issues).
-- **Si tienes la 0.8.3, actualiza**: en Ajustes y Acciones no llegaban las respuestas del nodo. Se instala encima.
-- **Lleva dentro la b164 y la b167** para los T-Echo y las Faketec. Las ESP32 se graban desde el ordenador.
-- **No manda nada a ningún servidor.** Solo habla con el nodo que le enchufes.
+</div>
+
+> [!WARNING]
+> **La 0.9.0 es nueva y nadie la ha probado todavía en un teléfono.** Solo ha pasado pruebas en el ordenador.
+> **Si tienes la 0.8.3, actualiza igualmente**: en ella no llegaban las respuestas del nodo a Ajustes ni a Acciones.
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/img/app_nodo.png" alt="Pestaña Nodo: batería, señal, tramas, GPS y botones para lo más usado" width="100%"><br><b>Nodo</b><br>Batería, señal, tráfico y GPS de un vistazo. Si algo conviene revisarlo, lo avisa.</td>
+<td width="50%" valign="top"><img src="docs/img/app_oidas.png" alt="Pestaña Oídas: cinco estaciones con su distancia, rumbo y señal" width="100%"><br><b>Oídas</b><br>A quién oye tu nodo, a qué distancia, con qué rumbo y si llega directo o por un repetidor.</td>
+</tr>
+</table>
+
+<details>
+<summary><b>Más capturas: ajustes, acciones y tema oscuro</b></summary>
+
+<br>
+
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/img/app_ajustes.png" alt="Pestaña Ajustes, con buscador" width="100%"><br><b>Ajustes</b><br>Todos, por secciones y con buscador.</td>
+<td width="33%" valign="top"><img src="docs/img/app_acciones.png" alt="Pestaña Acciones" width="100%"><br><b>Acciones</b><br>Balizas, mensajes, boletines y diagnóstico.</td>
+<td width="33%" valign="top"><img src="docs/img/app_oscuro.png" alt="Pestaña Nodo con el tema oscuro" width="100%"><br><b>Tema oscuro</b><br>Sigue al del teléfono.</td>
+</tr>
+</table>
+
+</details>
+
+<sub>Capturas sacadas en el ordenador con un nodo simulado. Indicativos y posiciones, inventados.</sub>
+
+También guarda y recupera la configuración, carga rutas GPX, descarga tu recorrido, actualiza el firmware y lleva el manual dentro.
+
+**Instalarla**
+
+1. **Baja el APK** con el botón verde, desde el propio móvil. Hace falta **Android 8 o posterior**.
+2. **Ábrelo.** Android te pedirá permiso para instalar desde el navegador y puede avisar de que no conoce al autor: es una versión de pruebas y no está en la tienda. Si tenías otra versión, se instala encima.
+3. **Enchufa el nodo al móvil** con un cable USB-C a USB-C que sea de datos.
+4. **Acepta el permiso de USB** y pulsa **Conectar**.
+
+**Si el móvil no ve el nodo**, prueba con un adaptador OTG y un cable USB-A a USB-C: con C a C algunos T-Echo no se alimentan bien.
+
+> [!NOTE]
+> - **No hay Bluetooth.** La app trae esa opción, pero este firmware no la usa.
+> - **Lleva dentro la b164 y la b167** para los T-Echo y las Faketec. Las ESP32 se graban desde el ordenador, y todavía no se ha probado la app con ellas.
+> - **No manda nada a ningún servidor**: ni siquiera pide permiso de Internet.
 
 <sub>SHA-256: `1D619A26D01B9E27898A0140B50D7E9F630089856F04ABD1872EDAC97A342812` · 9,2 MB</sub>
 
@@ -510,7 +554,17 @@ Send the node a plain **APRS message** and it answers with another one. It is of
 
 Open [Espressif's web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge, connect, press **Erase Flash** if the board had other firmware, set the address to **`0x0`**, pick your `.bin` from [`firmware/release`](firmware/release) and press **Program**. Fit the antenna first.
 
-There is also an [Android app](apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk) (0.9.0, a new test build not yet tried on a real phone; it fixes 0.8.3, where Settings and Actions never got the node's replies) that works over a USB-C to USB-C cable. This firmware has no Bluetooth.
+**Android app**
+
+[![Download the app](https://img.shields.io/badge/Android%20app%200.9.0-Download%20APK-3ddc84?style=for-the-badge&logo=android&logoColor=white)](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/raw/main/apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk)
+
+Status, settings, messages, GPX routes, firmware updates and the stations your node hears, with distance and bearing. In English and Spanish, over USB, with no Internet permission. [Screenshots](#-la-app-android).
+
+1. Download the APK on your phone (**Android 8 or later**) and allow the browser to install it. It is a test build, not on the store, so Android may warn you.
+2. Plug the node in with a USB-C to USB-C data cable, accept the USB permission and tap **Connect**. If the phone does not see it, try an OTG adapter and a USB-A to USB-C cable.
+
+> [!WARNING]
+> **0.9.0 is new and has not been tried on a real phone yet.** If you have 0.8.3, update anyway: Settings and Actions never got the node's replies. This firmware has no Bluetooth, even though the app shows the option.
 
 <details>
 <summary><b>Words you will see on the T-Echo screen</b></summary>
@@ -531,6 +585,10 @@ There is also an [Android app](apk/APRS_LoRa_EA2OY_0.9.0-fase7.apk) (0.9.0, a ne
 **Known issues in b164:** digipeating can corrupt accented characters and some Mic-E positions, battery voltage is wrong on Faketec boards without an INA219, GPS power saving on digipeaters does not save anything, the Faketec menu cannot delete a letter, and radio remote control only checks the callsign, which can be spoofed, so leave it off. All of this is fixed in b167, which still needs testing on hardware.
 
 **Licence:** [GPL v3](LICENSE), no warranty. Thanks to Ricardo Guzmán CA2RXU and Thomas Kolb cfr34k.
+
+**Support:** it is free and made in spare time. If you find it useful, you can buy me a coffee, or leave a ⭐.
+
+[![Support on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/ea2oy)
 
 <div align="center">
 
