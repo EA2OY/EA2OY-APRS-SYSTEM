@@ -46,6 +46,7 @@ static void bleFalloSD(uint32_t id, uint32_t pc, uint32_t info) {
 #include "diag.h"
 #include "display.h"
 #include "flog.h"
+#include "nvm.h"
 #include "protocol.h"  // olvidaLineaBle(): la linea a medias del huesped, al desconectar
 #include "store.h"     // storeSave(): para DESHACER el bleEnabled si el arranque se cae (b38)
 #include "tnc.h"
@@ -281,28 +282,26 @@ namespace {
 #define BLE_REG_PREVIO 2u  // el `bleEnabled` que habia ANTES de intentarlo (para deshacerlo)
 #define BLE_REG_ERR 3u     // el ultimo codigo de error del arranque (b43)
 
-/* ÃƒÂ¢Ã‹Å“Ã¢â‚¬Â¦ En este SDK `GPREGRET` y `GPREGRET2` son dos registros SUELOS, no un array (el array
- *   `GPREGRET[n]` es de la serie nRF52 vieja). El nRF52840 tiene esos dos, y hay que repartir
- *   cuatro datos (paso, ISER, previo y error), asi que van encajados:
- *     GPREGRET  -> bits 0..7 el paso | bit 8 el `bleEnabled` previo | bits 9..15 el error
- *     GPREGRET2 -> el ISER completo
- *   Asi no se pisa ninguno y cada dato se puede leer por separado. */
+/* CORREGIDO EL 2026-12-24. Aqui se guardaban cuatro datos en GPREGRET y GPREGRET2 como si
+ * fueran de 32 bits, y son de OCHO: solo sobrevivia el paso. Los otros tres viven ahora en RAM
+ * (sirven para el informe de este arranque; tras un reinicio solo se sabe en que paso murio).
+ * Y con el SoftDevice arriba POWER es suyo: escribirlo a mano reinicia el chip, igual que la
+ * flash (ver nvm.h). Se le pide a el. */
+uint32_t gRegRam[4] = {0, 0, 0, 0};
 inline void bleRegPon(uint32_t cual, uint32_t valor) {
-  if (cual == BLE_REG_ISER) {
-    NRF_POWER->GPREGRET2 = valor;
-  } else if (cual == BLE_REG_PREVIO) {
-    NRF_POWER->GPREGRET = (NRF_POWER->GPREGRET & ~(1u << 8)) | ((valor & 0x1u) << 8);
-  } else if (cual == BLE_REG_ERR) {
-    NRF_POWER->GPREGRET = (NRF_POWER->GPREGRET & ~(0x7Fu << 9)) | ((valor & 0x7Fu) << 9);
+  if (cual != BLE_REG_PASO) {
+    gRegRam[cual] = valor;
+    return;
+  }
+  if (nvmMandaSd()) {
+    sd_power_gpregret_clr(0, 0xFF);
+    sd_power_gpregret_set(0, valor & 0xFFu);
   } else {
-    NRF_POWER->GPREGRET = (NRF_POWER->GPREGRET & ~0xFFu) | (valor & 0xFFu);
+    NRF_POWER->GPREGRET = valor & 0xFFu;
   }
 }
 inline uint32_t bleRegLee(uint32_t cual) {
-  if (cual == BLE_REG_ISER) return NRF_POWER->GPREGRET2;
-  if (cual == BLE_REG_PREVIO) return (NRF_POWER->GPREGRET >> 8) & 0x1u;
-  if (cual == BLE_REG_ERR) return (NRF_POWER->GPREGRET >> 9) & 0x7Fu;
-  return NRF_POWER->GPREGRET & 0xFFu;
+  return cual == BLE_REG_PASO ? (NRF_POWER->GPREGRET & 0xFFu) : gRegRam[cual];
 }
 
 // Los pasos. Se escriben ANTES de dar el paso: si el nodo se cae, el numero dice DONDE.
@@ -357,13 +356,15 @@ void memApunta(uint32_t paso) {
  *
  * El paso va en el byte alto y el codigo de error en el bajo, los dos en `GPREGRET2` (que ya no
  * hace falta para el ISER en cuanto la verificacion ha pasado). */
+uint32_t gUltPaso = 0, gUltErr = 0, gUltIser = 0;
 inline void memGuardaUltimoFallo(uint32_t paso, uint32_t err, uint32_t iser) {
-  NRF_POWER->GPREGRET2 = ((paso & 0xFFu) << 24) | ((err & 0xFFu) << 16) | (iser & 0xFFFFu);
+  gUltPaso = paso;
+  gUltErr = err;
+  gUltIser = iser;
 }
-inline uint32_t memUltimoPaso() { return (NRF_POWER->GPREGRET2 >> 24) & 0xFFu; }
-inline uint32_t memUltimoErr() { return (NRF_POWER->GPREGRET2 >> 16) & 0xFFu; }
-inline uint32_t memUltimoIser() { return NRF_POWER->GPREGRET2 & 0xFFFFu; }
-inline void memOlvidaUltimoFallo() { NRF_POWER->GPREGRET2 = 0; }
+inline uint32_t memUltimoPaso() { return gUltPaso; }
+inline uint32_t memUltimoErr() { return gUltErr; }
+inline uint32_t memUltimoIser() { return gUltIser; }
 
 // El valor de `bleEnabled` que habia ANTES de intentar arrancar el Bluetooth. Se guarda para
 // poder deshacerlo si el intento se lleva el nodo por delante (ver `bleAplica`).
@@ -385,9 +386,14 @@ int gErrArranque = 0;
 bool gBloqueadoPorSd = false;
 
 // --- Estado del enlace ------------------------------------------------------
-// ★ b52: distingue el PRIMER intento (el del arranque) de los que pide el operador despues.
-//   En el arranque el Bluetooth NO se enciende solo: ver el por que en `bleAplica`.
-bool gArranqueHecho = false;
+// RED DE SEGURIDAD (2026-12-24, sustituye a la del b52). Es el diseno que pidio el operador:
+// "que no guarde en flash el estado de encendido" hasta saber que funciona. ANTES de arrancar
+// la pila se guarda la configuracion con el Bluetooth APAGADO, y solo despues de 20 s en marcha
+// se guarda encendido. Si el nodo se cae por el camino, el arranque siguiente viene sin
+// Bluetooth y el bucle es imposible, sin depender de ningun registro del chip.
+constexpr uint32_t kEsperaArranqueMs = 15000;  // en el arranque no se escribe flash: se espera
+constexpr uint32_t kDaPorBuenoMs = 20000;
+uint32_t gPorConfirmarMs = 0;                  // 0 = nada pendiente de guardar
 bool gStackUp = false;      // `Bluefruit.begin()` ya se hizo
 bool gServicioUp = false;   // servicio NUS creado y datos de advertising listos
 bool gEnabled = false;      // ultimo valor de cfg.bleEnabled APLICADO
@@ -715,21 +721,6 @@ bool bleArrancaStack() {
   // Bluefruit.configPrphConn(247, BLE_GAP_EVENT_LENGTH_DEFAULT, 4, 4);
   memApunta(PASO_BEGIN_LLAMA);     // el siguiente paso ES Bluefruit.begin()
 
-  /* ★★★ AQUI SE CUENTA LO QUE CONTESTO LA SOFTDEVICE EN LA PRUEBA ANTERIOR (b51) ★★★
-   * La prueba arranca la SD a mano y se cae antes de poder imprimir nada, asi que el resultado
-   * se guarda en `GPREGRET2` (registro del chip: **no es RAM**, sobrevive al reinicio). Este
-   * arranque ya es estable y puede contarlo por el cable. Lo primero que hace es leerlo. */
-  {
-    const uint32_t reg = NRF_POWER->GPREGRET2;
-    if ((reg >> 24) == 0xB5u) {
-      const uint32_t err = reg & 0xFFFFu;
-      bleLog("*** LA PRUEBA DEL ARRANQUE A MANO CONTESTO: sd_softdevice_enable() = 0x%08lX *** "
-             "(0 = arranca; 0x1001 = mala prioridad; 8 = ya estaba)", (unsigned long)err);
-      flogLine("BLE b51: LA PRUEBA CONTESTO 0x%08lX (SD a mano)", (unsigned long)err);
-      NRF_POWER->GPREGRET2 = 0;   // ya contado, no se repite
-    }
-  }
-
   /* â˜…â˜…â˜… LA BISECCION QUE SEPARA LAS DOS MITADES (b50, 2026-09-17) â˜…â˜…â˜…
    *
    * HASTA AQUI: el banco de diagnostico ARRANCA el SoftDevice en esta placa (medido, devuelve
@@ -876,29 +867,6 @@ bool bleArrancaStack() {
 
 // Enciende o apaga el enlace segun `cfg.bleEnabled`, EN CALIENTE (menu, web o `set`).
 void bleAplica(bool encender) {
-  /* ★★★ RED DE SEGURIDAD: ARRANCAR CON EL BLUETOOTH APAGADO PASE LO QUE PASE (b52) ★★★
-   *
-   * POR QUE HACE FALTA, y esta medido en la placa (2026-09-17, noche): si la configuracion
-   * guardada tiene `bleEnabled=true` y el arranque del Bluetooth se cae, el nodo entra en un
-   * **bucle de reinicios** que no se puede cortar desde el cable. La auto-recuperacion que se
-   * escribio antes (b42/b43) NO llega a funcionar, porque depende de un registro del chip
-   * (`GPREGRET`) que **el cargador limpia al grabar**: al arranque siguiente la marca ya no
-   * esta, asi que vuelve a intentarlo y se vuelve a caer.
-   *
-   * COMO SE CORTA, sin depender de ningun registro: el firmware **arranca siempre con el
-   * Bluetooth apagado**, ignore lo que ignore la configuracion. Encenderlo es un acto
-   * deliberado del operador (el menu, la web o `set bleEnabled 1`), y entonces si se intenta.
-   * El precio es que tras un reinicio hay que volver a encenderlo a mano; a cambio, **el nodo
-   * NUNCA se queda en bucle por el Bluetooth**, que es lo que llevamos toda la noche peleando. */
-  if (!gArranqueHecho) {
-    gArranqueHecho = true;
-    if (encender) {
-      bleLog("arranque: el Bluetooth NO se enciende solo (red de seguridad b52). Para "
-             "encenderlo: menu, configurador web o `set bleEnabled 1`");
-    }
-    encender = false;
-  }
-
   // gEnabled guarda el valor APLICADO, no "el Bluetooth funciona": si el arranque falla, no
   // se reintenta en cada vuelta del bucle (eso inundaria el registro). Apagar y volver a
   // encender el ajuste es la forma que tiene el operador de pedir un reintento.
@@ -933,7 +901,6 @@ void bleAplica(bool encender) {
     const uint32_t pasoAntes = bleRegLee(BLE_REG_PASO);
     const uint32_t iserAntes = bleRegLee(BLE_REG_ISER);
     if (pasoAntes != PASO_NADA && pasoAntes != PASO_FIN) {
-      const uint32_t previo = bleRegLee(BLE_REG_PREVIO);
       /* ÃƒÂ¢Ã‹Å“Ã¢â‚¬Â¦ SE GUARDA EL FALLO ANTES DE LIMPIAR NADA (b43): si no, el informe del comando `ble`
        *   no tendria que contar (el b42 lo hacia mal: decia "no hay SoftDevice" cuando lo que
        *   pasaba es que el intento anterior se habia muerto). */
@@ -942,7 +909,7 @@ void bleAplica(bool encender) {
        *   porque `GPREGRET2` se acaba de usar para guardar el fallo. */
       bleRegPon(BLE_REG_PASO, PASO_NADA);   // limpio: el proximo arranque es normal
       bleRegPon(BLE_REG_PREVIO, 0);
-      (*gCfg).bleEnabled = (previo != 0);
+      (*gCfg).bleEnabled = false;
       storeSave(*gCfg);   // ÃƒÂ¢Ã‹Å“Ã¢â‚¬Â¦ si el arranque se cae, el encendido NO sobrevive al reinicio
       bleLog("*** EL ARRANQUE ANTERIOR SE MURIO *** en el paso %s (ISER antes de la SD="
              "0x%08lX). El Bluetooth vuelve a estar APAGADO (el encendido no se guarda) y NO "
@@ -1072,7 +1039,20 @@ void bleAplica(bool encender) {
     memApunta(PASO_SONDA_OK);
   }
 
+  {
+    static DigiConfig copia;   // casi 1 KB: fuera de la pila
+    copia = *gCfg;
+    copia.bleEnabled = false;
+    if (!storeSave(copia)) {
+      gErrArranque = -13;
+      memApunta(PASO_NADA);
+      bleLog("no arranco: no se puede guardar la red de seguridad (bateria baja?)");
+      displayPopup("BLUETOOTH NO: BATERIA");
+      return;
+    }
+  }
   if (!bleArrancaStack()) return;  // el motivo ya esta en el registro
+  gPorConfirmarMs = millis() | 1u;
   memApunta(PASO_BEGIN_SALIO);
 
   if (!Bluefruit.Advertising.isRunning()) {
@@ -1315,7 +1295,9 @@ void bleLinkInit() {
   // mecanismo normal del registro. Hacen falta porque el puerto USB puede desaparecer a
   // mitad del arranque: LA ULTIMA MARCA DEL REGISTRO ES EL PASO DONDE SE QUEDO EL NODO, y es
   // la unica forma de verlo cuando no hay instrumentos.
-  bleAplica(true);
+  // Lo arranca bleLoop() a los 15 s: levantar la pila escribe en la flash, y en el arranque
+  // no se escribe (deja el USB a medias).
+  gEnabled = false;
   flogSetEnabled(logAntes);
 }
 
@@ -1328,7 +1310,17 @@ void bleLoop() {
 
   // El interruptor (menu de pantalla, configurador web, `set bleEnabled 0`) se aplica AQUI,
   // sin reiniciar: apagarlo para el advertising en el acto.
-  if (gCfg->bleEnabled != gEnabled) bleAplica(gCfg->bleEnabled);
+  if (gCfg->bleEnabled != gEnabled && (!gCfg->bleEnabled || ahora >= kEsperaArranqueMs))
+    bleAplica(gCfg->bleEnabled);
+
+  // Lleva 20 s en marcha: ahora si se guarda encendido.
+  if (gPorConfirmarMs != 0 && ahora - gPorConfirmarMs > kDaPorBuenoMs) {
+    gPorConfirmarMs = 0;
+    if (gCfg->bleEnabled && gStackUp) {
+      if (!storeSave(*gCfg)) bleLog("funciona, pero no he podido guardarlo encendido");
+      else bleLog("20 s en marcha: queda encendido para siempre");
+    }
+  }
 
   if (gStackUp) {
     bleVigilaConfig();

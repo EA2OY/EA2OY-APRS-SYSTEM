@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "pins_board.h"
 #include <ArduinoJson.h>
 
 // LoRa-APRS 433 MHz defaults (EU, CA2RXU ecosystem)
@@ -26,6 +27,9 @@ enum {
 #ifdef FAKETEC_RADIO_E22P
 #define CFG_MAX_TX_POWER_DBM 12
 #define CFG_DEFAULT_TX_POWER_DBM 8
+#elif defined(PLACA_LORA32_V21) || defined(PLACA_TBEAM)   // SX1278: tope 20 dBm
+#define CFG_MAX_TX_POWER_DBM 20
+#define CFG_DEFAULT_TX_POWER_DBM 20
 #else
 #define CFG_MAX_TX_POWER_DBM 22
 #define CFG_DEFAULT_TX_POWER_DBM 22
@@ -87,6 +91,7 @@ struct DigiConfig {
   char pathTracker[32] = "WIDE1-1,WIDE2-1"; // modo 1
   char pathBoth[32] = "WIDE1-1,WIDE2-1";    // modo 2
   char comment[64] = "";
+  int commentEvery = 1;              // 1..20: el comentario va en una de cada N balizas automaticas
   char status[64] = "";
   char msgText[48] = "";             // quick APRS message (menu / web)
   int msgRetries = 3;                // 0..5 resends while an ack is missing
@@ -113,7 +118,7 @@ struct DigiConfig {
   bool compressedPos = false;        // tracker beacon in compressed APRS form
 
   // digipeater
-  uint8_t digiMode = 2;              // 0=OFF, 1=WIDE1-1, 2=WIDE1-1+WIDE2-n
+  uint8_t digiMode = 2;              // 0=OFF, 1=WIDE1-1, 2=WIDE1-1+WIDE2-n, 3=solo WIDE2-n
   char blacklist[64] = "";           // space separated, '*' wildcard
 
   // LoRa radio (single shared profile in v1; RX/TX split = future)
@@ -164,6 +169,10 @@ struct DigiConfig {
   // configurador o el menu.
   int sleepCutMv = 3200;
   int sleepWakeMv = 3400;
+#elif defined(PLACA_LORA32_V21) || defined(PLACA_HELTEC_V3) || defined(PLACA_TBEAM)
+  // ESP32 con celda de litio: su regulador pide unos 3,3 V para trabajar bien.
+  int sleepCutMv = 3300;
+  int sleepWakeMv = 3600;
 #else
 #ifdef FAKETEC_RADIO_E22P
   int sleepCutMv = 3500;  // E22P module (N-02) - NO CAMBIAR
@@ -302,10 +311,40 @@ struct DigiConfig {
 
   // APRS extras (Phase E)
   bool queriesEnabled = false;     // answer ?APRS? / ?APRSP? / ?APRSD?
+
+#ifdef CON_IGATE
+  // iGate (igate.h). Las claves se guardan, pero configToJson() no las ensena nunca.
+  bool igateOn = false;
+  char wifiSsid[33] = "", wifiPass[65] = "";
+  char wifiSsid2[33] = "", wifiPass2[65] = "";   // segunda red, por si falla la primera
+  char aprsServer[48] = "rotate.aprs2.net";
+  uint16_t aprsPort = 14580;
+  char aprsPasscode[6] = "";
+  char aprsFilter[100] = "";       // los mensajes llegan sin pedirlos: vacio esta bien
+  bool igMsgRf = true;             // mensajes de Internet a quien se oye por radio
+  bool igObjRf = false;            // objetos (los del filtro) a la radio
+  bool igSoloInternet = false;     // las balizas del nodo, sin gastar radio mientras haya red
+  bool igRespaldo = true;          // sin Internet, repetidor WIDE1-1
+  bool igMeta = false;             // linea #is2-meta con la senal
+  uint8_t igOidaMin = 60;          // cuanto tiempo se da a una estacion por oida
+  // Configurador por WiFi (web_nodo.h): 0 apagado, 1 cuando haga falta, 2 siempre en la WiFi de casa
+  uint8_t webModo = 1;
+  char webClave[33] = "";          // de la red propia y de la pagina; vacia = el nodo se inventa una
+#endif
 };
+
+// Claves que se pueden poner pero no leer.
+bool configEsSecreta(const char *clave);
+#ifdef CON_IGATE
+// Solo para grabarlas en la flash (store.cpp).
+void configSecretosAJson(const DigiConfig &cfg, JsonObject out);
+#endif
 
 // defaults + validation
 void configSetDefaults(DigiConfig &cfg);
+// De fabrica, pero conservando lo que da acceso al nodo: indicativo, operadores autorizados,
+// control remoto y la clave de la pagina.
+void configDeFabricaConAcceso(DigiConfig &cfg);
 
 // deserialize full snapshot; returns false + errMsg on validation error.
 // cfg is only modified when the whole input is valid.

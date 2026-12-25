@@ -118,6 +118,9 @@ bool pantallaTracksActiva();
 // asi que en la tinta se AGRUPA el repintado mientras se toca seguido; el boton
 // fisico, en cambio, ya llega con su ventana cumplida y no se aplaza nada.
 void displayNextScene(bool porToque = false);
+#ifdef CON_IGATE
+void displayMuestraWifi();   // la pantalla con el nombre y la clave de la red propia
+#endif
 void displayPopup(const char *text);
 
 // ★ Bombeo durante un repintado (T-Echo Project Butter, 2026-09-15).
@@ -142,6 +145,10 @@ bool displaySaveCoords(double lat, double lon);
 // Blocking popup with a seconds countdown, shown on a clean screen for totalMs
 // (used right before going to sleep so the notice is actually seen).
 void displayPopupWait(const char *text, uint32_t totalMs);
+// Ha llegado un mensaje para nosotros. En la tinta se queda en pantalla hasta que se toca un
+// boton y se guarda en el buzon; en la OLED es un aviso.
+void displayMensaje(const char *de, const char *texto);
+bool displayMensajeAbierto();   // true = el buzon esta en pantalla y se lleva los botones
 
 // Event hooks (also feed the rings + popups).
 // kind: "Bcn" (position/beacon), "Msg" (message), "Pkt" (other APRS frame).

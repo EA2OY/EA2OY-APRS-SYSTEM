@@ -141,6 +141,11 @@ dialog .row{justify-content:flex-end}
 
 /* Avisos del configurador y seccion inerte. El aviso NO impide guardar: es un
    consejo. El de seccion inerte si es un aviso serio (esa seccion no funciona). */
+/* Pagina servida por el propio nodo: fuera lo que necesita el cable. */
+body.porwifi .solocable{display:none}
+#wifiAviso{display:none;margin:10px 12px 0;padding:10px 12px;border:1px solid var(--gold);border-left-width:6px;
+  border-radius:9px;background:#241F10;font-size:13px;line-height:1.45;max-width:1680px;overflow-wrap:anywhere}
+#wifiAviso a{color:var(--gold)}
 .card.notes{border-color:var(--gold);background:#241F10}
 .card.notes h2{color:var(--gold)}
 .card.notes ul{margin:0;padding-left:18px;font-size:12.5px;line-height:1.45}
@@ -221,8 +226,12 @@ dialog .row{justify-content:flex-end}
   #mapCanvas{height:240px}
 }
 @media(max-width:760px){
-  main{grid-template-columns:1fr}
+  /* minmax(0,...): si no, una tabla ancha ensancha la pagina entera y se corta por la derecha. */
+  main{grid-template-columns:minmax(0,1fr)}
+  main>*{min-width:0}
   nav{flex-direction:row;flex-wrap:wrap}
+  table.status td{overflow-wrap:anywhere}
+  table.status td:first-child{white-space:normal;width:38%}
 }
 </style>
 </head>
@@ -271,9 +280,11 @@ dialog .row{justify-content:flex-end}
     <div class="t1" id="avisoMovilTit"></div>
     <p data-i18n="nomobile_body">El navegador de un móvil o de una tablet no puede abrir el puerto USB del nodo: esa función (WebSerial) solo existe en Chrome, Edge u Opera de un ordenador. Por eso no sale ningún dispositivo que elegir, y no es que el nodo esté roto.</p>
     <p data-i18n="nomobile_what">Abre esta misma página en <b>Chrome o Edge de un ordenador</b> (Windows, Mac o Linux) y conecta el nodo por USB.</p>
-    <p data-i18n="nomobile_alt">Si lo que quieres es cambiar algo desde el móvil, hazlo en el <b>menú del propio aparato</b>, en su pantalla. Desde aquí sí puedes leer el manual y abrir los enlaces.</p>
+    <p data-i18n="nomobile_alt">Si lo que quieres es cambiar algo desde el móvil, hazlo en el <b>menú del propio aparato</b>, en su pantalla. Las placas con WiFi (LoRa32, Heltec V3 y T-Beam) sí se configuran con el móvil: crean su propia red y la pantalla enseña el nombre y la clave. Desde aquí sí puedes leer el manual y abrir los enlaces.</p>
   </div>
 </div>
+
+<div id="wifiAviso"></div>
 
 <div class="serialwarn" id="avisoSinSerial" style="display:none">
   <div class="ic">⚠️</div>
@@ -332,6 +343,9 @@ dialog .row{justify-content:flex-end}
             <option value="T-Echo" data-i18n="placa_techo">LilyGO T-Echo / T-Echo Plus</option>
             <option value="Faketec HT-RA62" data-i18n="placa_faketec">Faketec + HT-RA62 (SX1262)</option>
             <option value="Faketec E22P" data-i18n="placa_e22p">Faketec + E22P-433M30S</option>
+            <option value="LoRa32 V2.1">LilyGO LoRa32 V2.1</option>
+            <option value="Heltec V3">Heltec WiFi LoRa 32 V3 / V3.2</option>
+            <option value="T-Beam">LilyGO T-Beam V1.0 / V1.1 / V1.2</option>
           </select>
         </div>
         <p class="hint" data-i18n="placa_hint">Con esto, los valores recomendados se ponen los de tu aparato (sobre todo los voltajes de batería). El que quiera otros, los cambia a mano: el nodo acepta lo que le mandes.</p>
@@ -502,8 +516,8 @@ dialog .row{justify-content:flex-end}
         <div class="row">
           <button id="btnReboot" class="warn" data-i18n="reboot">Reiniciar</button>
           <button id="btnFactoryReset" class="warn" data-i18n="factory">Borrar todo y volver a valores de origen (NO reinicia)</button>
-          <button id="btnWipe" class="warn" data-i18n="wipe">Borrado total</button>
-          <button id="btnDfu" class="warn" data-i18n="dfu">Modo grabación (DFU)</button>
+          <button id="btnWipe" class="warn solocable" data-i18n="wipe">Borrado total</button>
+          <button id="btnDfu" class="warn solocable" data-i18n="dfu">Modo grabación (DFU)</button>
         </div>
       </div>
     </section>
@@ -520,6 +534,19 @@ dialog .row{justify-content:flex-end}
     <button id="confirmCancel" data-i18n="cancel">Cancelar</button>
     <button id="confirmOk" class="warn" disabled data-i18n="confirm">Confirmar</button>
   </div>
+</dialog>
+
+<!-- La clave del nodo, cuando se entra por la WiFi de casa. -->
+<dialog id="claveDlg">
+  <form method="dialog" id="claveForm">
+    <h3 id="claveTit"></h3>
+    <p id="claveTxt" class="hint"></p>
+    <input id="claveInput" type="password" class="mono" maxlength="32" autocomplete="current-password" autocapitalize="off" spellcheck="false">
+    <div class="row">
+      <button type="button" id="claveNo" data-i18n="cancel">Cancelar</button>
+      <button type="submit" class="primary" data-i18n="clave_entrar">Entrar</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="helpDlg">
@@ -566,7 +593,7 @@ dialog .row{justify-content:flex-end}
 /* ================= i18n ================= */
 const I18N = {
   es:{
-    disconnected:"Desconectado", connect:"Conectar", disconnect:"Desconectar",
+    disconnected:"Desconectado", connected_l:"Conectado", connect:"Conectar", disconnect:"Desconectar",
     live_status:"Estado en vivo", no_data:"Sin datos", console:"Consola",
     rx_monitor:"Monitor RX: OFF", clear:"Limpiar", config:"Configuración",
     read_node:"Leer del nodo", save:"Guardar en el nodo", export_cfg:"Exportar JSON",
@@ -587,7 +614,7 @@ const I18N = {
     nomobile_head:"Esto necesita un ordenador, no un móvil",
     nomobile_body:"El navegador de un móvil o de una tablet no puede abrir el puerto USB del nodo: esa función (WebSerial) solo existe en Chrome, Edge u Opera de un ordenador. Por eso no sale ningún dispositivo que elegir, y no es que el nodo esté roto.",
     nomobile_what:"Abre esta misma página en Chrome o Edge de un ordenador (Windows, Mac o Linux) y conecta el nodo por USB.",
-    nomobile_alt:"Si lo que quieres es cambiar algo desde el móvil, hazlo en el menú del propio aparato, en su pantalla. Desde aquí sí puedes leer el manual y abrir los enlaces.",
+    nomobile_alt:"Si lo que quieres es cambiar algo desde el móvil, hazlo en el menú del propio aparato, en su pantalla. Las placas con WiFi (LoRa32, Heltec V3 y T-Beam) sí se configuran con el móvil: crean su propia red y la pantalla enseña el nombre y la clave. Desde aquí sí puedes leer el manual y abrir los enlaces.",
     nomobile_short:"Necesita Chrome o Edge en un ordenador: el USB no se puede abrir desde el móvil.",
     port_error:"Error al abrir el puerto: ", export_done:"Configuración exportada",
     import_done:"Configuración importada (pulsa Guardar para enviarla)",
@@ -603,6 +630,31 @@ const I18N = {
     seccion_rutas:"Rutas y saltos",
     seccion_radio:"Radio", seccion_sensores:"Sensores y telemetría", seccion_tracker:"Rastreador",
     seccion_pantalla:"Pantalla", seccion_energia:"Energía", seccion_remoto:"Control remoto",
+    seccion_igate:"iGate (Internet por WiFi)",
+    seccion_wifi:"WiFi",
+    wifi_intro:"Solo en las placas con WiFi. Aquí va la red de tu casa, para configurar el nodo sin cable y para el iGate.",
+    wifi_l:"WiFi", wifi_propia:"red propia", wifi_nada:"apagada",
+    wifi_sin:"Se ha perdido la conexión con el nodo. Reintentando… Si has cambiado de red en el móvil, vuelve a la del nodo.",
+    wifi_primeros:"Primeros pasos: pon tu indicativo, tu posición y, si quieres entrar luego desde casa, tu WiFi con «Siempre en la WiFi de casa». Después pulsa «Guardar en el nodo».",
+    wifi_encasa:"El nodo ya está en tu WiFi. Desde tu red se abre en:",
+    wifi_falla:"El nodo no entra en tu WiFi:",
+    wifi_noenvia:"El nodo no ha recibido la orden. Prueba otra vez.",
+    note_web_casa:"WiFi: sin iGate, el nodo solo se conecta a la de tu casa si eliges «Siempre en la WiFi de casa».",
+    note_web_off:"Configurador por WiFi apagado: al guardar se cerrará esta página y solo se podrá volver a entrar con el cable.",
+    clave_tit:"Clave del nodo", clave_entrar:"Entrar",
+    clave_txt:"Está en el menú de su pantalla, en WIFI > Ver clave. Con el cable la dice la orden «wifi».",
+    clave_mala:"Esa no es la clave. ", clave_espera:"Demasiados intentos. Espera unos segundos: ",
+    igate_intro:"Solo en las placas con WiFi. Lo que el nodo oye por radio lo sube a APRS-IS, y los mensajes de Internet los pasa a las estaciones que oye. Hacen falta tres cosas: tu WiFi (de 2,4 GHz), tu passcode y marcar «Hacer de iGate».",
+    ig_puesta:"puesta (no se enseña)", ig_no_puesta:"sin poner",
+    igate_l:"iGate", ig_subidos:"subidos", ig_radio:"a la radio", ig_oidas:"estaciones oídas",
+    note_ig_wifi:"iGate: falta el nombre de la WiFi.",
+    note_ig_pass:"iGate: falta el passcode de APRS-IS de tu indicativo. Sin él no se puede subir nada.",
+    note_ig_obj:"iGate: pasar objetos a la radio no hace nada si el filtro está vacío: es el filtro el que los pide.",
+    note_ig_symbol:"iGate: para que en los mapas se vea que eres un iGate LoRa, pon el símbolo & con la tabla L.",
+    bad_wifiPass:"La clave de la WiFi va de 8 a 64 caracteres. Déjala vacía para no tocarla, o pon un guion (-) si la red es abierta.",
+    bad_wifiPass2:"La clave de la segunda WiFi va de 8 a 64 caracteres. Déjala vacía para no tocarla, o pon un guion (-) si la red es abierta.",
+    bad_aprsPasscode:"El passcode son de 1 a 5 cifras. Déjalo vacío para no tocarlo.",
+    bad_aprsServer:"El servidor es un nombre como rotate.aprs2.net, sin espacios ni http://.",
     seccion_bluetooth:"Bluetooth (KISS por BLE)",
     // ★ SECCIÓN NUEVA (2026-09-15): los CUATRO PERFILES DE USO. El firmware ya los
     //   aceptaba por JSON (clave `profiles`, ver config.cpp) pero el configurador no
@@ -798,7 +850,7 @@ const I18N = {
     guide_vivo_lap:"OJO: el track en vivo ha dado la vuelta, o sea que ha empezado a borrar por el principio. En el aparato, las salidas que se quedan sin camino dejan de salir en la lista de \u00abvolver a casa\u00bb.",
   },
   en:{
-    disconnected:"Disconnected", connect:"Connect", disconnect:"Disconnect",
+    disconnected:"Disconnected", connected_l:"Connected", connect:"Connect", disconnect:"Disconnect",
     live_status:"Live status", no_data:"No data", console:"Console",
     rx_monitor:"RX monitor: OFF", clear:"Clear", config:"Configuration",
     read_node:"Read from node", save:"Save to node", export_cfg:"Export JSON",
@@ -818,7 +870,7 @@ const I18N = {
     nomobile_head:"This needs a computer, not a phone",
     nomobile_body:"A phone or tablet browser cannot open the node's USB port: that feature (WebSerial) only exists in Chrome, Edge or Opera on a computer. That is why no device is listed — it does not mean the node is broken.",
     nomobile_what:"Open this same page in Chrome or Edge on a computer (Windows, Mac or Linux) and plug the node in over USB.",
-    nomobile_alt:"If you want to change something from the phone, use the menu on the device itself, on its own screen. From here you can still read the manual and open the links.",
+    nomobile_alt:"If you want to change something from the phone, use the menu on the device itself, on its own screen. Boards with WiFi (LoRa32, Heltec V3 and T-Beam) can be set up from a phone: they create their own network and the screen shows its name and password. From here you can still read the manual and open the links.",
     nomobile_short:"Needs Chrome or Edge on a computer: USB cannot be opened from a phone.",
     port_error:"Error opening port: ", export_done:"Configuration exported",
     import_done:"Configuration imported (press Save to send it)",
@@ -834,6 +886,31 @@ const I18N = {
     seccion_rutas:"Paths & hops",
     seccion_radio:"Radio", seccion_sensores:"Sensors & telemetry", seccion_tracker:"Tracker",
     seccion_pantalla:"Display", seccion_energia:"Power", seccion_remoto:"Remote control",
+    seccion_igate:"iGate (Internet over WiFi)",
+    seccion_wifi:"WiFi",
+    wifi_intro:"Only on boards with WiFi. Your home network goes here, to set the node up without a cable and for the iGate.",
+    wifi_l:"WiFi", wifi_propia:"own network", wifi_nada:"off",
+    wifi_sin:"Lost the connection to the node. Retrying… If your phone changed networks, go back to the node's one.",
+    wifi_primeros:"First steps: enter your callsign, your position and, if you want to get in from home later, your WiFi with “Always on the home WiFi”. Then press “Save to node”.",
+    wifi_encasa:"The node is now on your WiFi. From your network, open:",
+    wifi_falla:"The node cannot join your WiFi:",
+    wifi_noenvia:"The node did not get the command. Try again.",
+    note_web_casa:"WiFi: when it is not an iGate, the node only joins your home network if you choose “Always on the home WiFi”.",
+    note_web_off:"WiFi setup is off: saving will close this page, and you will only be able to get back in with the cable.",
+    clave_tit:"Node password", clave_entrar:"Log in",
+    clave_txt:"It is in the menu on its screen, under WIFI > Ver clave. Over the cable, the “wifi” command shows it.",
+    clave_mala:"That is not the password. ", clave_espera:"Too many attempts. Wait a few seconds: ",
+    igate_intro:"Only on boards with WiFi. What the node hears on the radio is uploaded to APRS-IS, and messages from the Internet are passed to the stations it hears. You need three things: your WiFi (2.4 GHz), your passcode, and the “Act as iGate” box.",
+    ig_puesta:"set (never shown)", ig_no_puesta:"not set",
+    igate_l:"iGate", ig_subidos:"uploaded", ig_radio:"to radio", ig_oidas:"stations heard",
+    note_ig_wifi:"iGate: the WiFi name is missing.",
+    note_ig_pass:"iGate: the APRS-IS passcode for your callsign is missing. Nothing can be uploaded without it.",
+    note_ig_obj:"iGate: passing objects to the radio does nothing with an empty filter: the filter is what requests them.",
+    note_ig_symbol:"iGate: to be shown as a LoRa iGate on the maps, use the & symbol with table L.",
+    bad_wifiPass:"The WiFi password is 8 to 64 characters long. Leave it empty to keep the current one, or type a dash (-) for an open network.",
+    bad_wifiPass2:"The second WiFi password is 8 to 64 characters long. Leave it empty to keep the current one, or type a dash (-) for an open network.",
+    bad_aprsPasscode:"The passcode is 1 to 5 digits. Leave it empty to keep the current one.",
+    bad_aprsServer:"The server is a name such as rotate.aprs2.net, with no spaces or http://.",
     seccion_bluetooth:"Bluetooth (KISS over BLE)",
     // ★ NEW SECTION (2026-09-15): the FOUR USE PROFILES. The firmware already
     //   accepted them over JSON (key `profiles`, see config.cpp) but the configurator
@@ -1089,8 +1166,8 @@ const HELP = {
     es:"Manda la baliza del rastreador en el formato «comprimido» de APRS: ocupa unos 13 caracteres menos (más o menos un 10 % menos de aire). Todos los programas lo entienden, pero algunos visores antiguos, como findu, enseñan mal la velocidad. Está probado y funciona; déjalo apagado si no te hace falta.",
     en:"Sends the tracker beacon in the APRS “compressed” format: about 13 characters shorter (roughly 10 % less air time). Every client understands it, but some old viewers such as findu show the speed wrongly. It is tested and works; leave it off unless you need it."},
   digiMode:{
-    es:"Qué paquetes de otros repite el nodo. Apagado: no repite nada. WIDE1-1: repite solo a quien pide un salto corto (relleno). WIDE1-1 + WIDE2-n: además repite los de dos saltos, que es lo normal en un repetidor de altura. Si no estás seguro, déjalo en WIDE1-1 + WIDE2-n.",
-    en:"Which packets from others the node repeats. Off: repeats nothing. WIDE1-1: repeats only those asking for a short fill-in hop. WIDE1-1 + WIDE2-n: also repeats two-hop packets, the usual setting for a hilltop digipeater. If unsure, leave it on WIDE1-1 + WIDE2-n."},
+    es:"Qué paquetes de otros repite el nodo. Apagado: no repite nada. WIDE1-1: repite solo a quien pide un salto corto (relleno). WIDE1-1 + WIDE2-n: además repite los de dos saltos, que es lo normal. Solo WIDE2-n: para sitios muy altos, deja el primer salto a los repetidores de relleno y no gasta aire en él; si por la zona no hay repetidores de relleno, no lo uses. Si no estás seguro, déjalo en WIDE1-1 + WIDE2-n.",
+    en:"Which packets from others the node repeats. Off: repeats nothing. WIDE1-1: repeats only those asking for a short fill-in hop. WIDE1-1 + WIDE2-n: also repeats two-hop packets, the usual setting. WIDE2-n only: for very high sites, leaves the first hop to the fill-in digipeaters and spends no air time on it; do not use it if there are no fill-ins around. If unsure, leave it on WIDE1-1 + WIDE2-n."},
   cadActive:{
     es:"«Escuchar antes de hablar»: el nodo comprueba que el canal está libre antes de emitir y espera si hay alguien hablando. Deja esto activado: evita pisar a otras estaciones y es de buena educación en radio.",
     en:"“Listen before talk”: the node checks that the channel is free before transmitting and waits if somebody else is on. Leave it on: it avoids stepping on other stations and is good radio manners."},
@@ -1179,17 +1256,20 @@ const HELP = {
     es:"Tensión a la que el nodo se despierta solo (en milivoltios). Cuando la batería recupera este valor, vuelve a arrancar y avisa por radio. Con 3710 va bien tanto con LiPo como con NiMH. Tiene que ser mayor que la de apagado.",
     en:"Voltage at which the node wakes up by itself (in millivolts). When the battery recovers this value it boots again and announces itself over the air. 3710 works for both LiPo and NiMH. It must be higher than the sleep one."},
   remoteEnabled:{
-    es:"Permite mandar órdenes al nodo por radio, desde otro equipo APRS (por ejemplo, pedir estado o silenciarlo). Solo lo pueden hacer los indicativos de la lista de operadores. Si no lo necesitas, déjalo apagado: es una puerta abierta.",
-    en:"Allows sending commands to the node over the air from another APRS station (for example, ask for status or mute it). Only the callsigns in the operators list can do it. If you do not need it, leave it off: it is an open door."},
+    es:"Permite manejar el nodo por radio desde otro. Preguntarle cómo está lo pueden hacer los indicativos de la lista de operadores. Para cambiar algo (silenciarlo, reiniciarlo, el indicativo…) hace falta además una clave, que se pone con el cable: escribe «clave» en la consola. Si no lo necesitas, déjalo apagado.",
+    en:"Allows handling the node over the air from another one. The callsigns in the operators list can ask how it is. Changing anything (mute, reboot, callsign…) also needs a key, set over the cable: type “clave” in the console. If you do not need it, leave it off."},
   managers:{
-    es:"Los indicativos autorizados a mandar órdenes por radio, separados por espacios. Aunque pongas tu propio indicativo sin extensión (EA2ABC), valen todas tus extensiones (-7, -9...). Si el control por radio está apagado, esta lista no se usa.",
-    en:"Callsigns allowed to send commands over the air, separated by spaces. If you list your own callsign without SSID (EA2ABC) all your SSIDs count (-7, -9...). If radio control is off, this list is not used."},
+    es:"Los indicativos que pueden preguntarle cosas al nodo por radio (estado, batería…), separados por espacios. Para cambiar algo no basta con estar aquí: hace falta la clave. Aunque pongas tu propio indicativo sin extensión (EA2ABC), valen todas tus extensiones (-7, -9...). Si el control por radio está apagado, esta lista no se usa.",
+    en:"Callsigns allowed to ask the node things over the air (status, battery…), separated by spaces. Being here is not enough to change anything: that needs the key. If you list your own callsign without SSID (EA2ABC) all your SSIDs count (-7, -9...). If radio control is off, this list is not used."},
   queriesEnabled:{
-    es:"Contesta a las «consultas» APRS: otro radioaficionado puede preguntarte por tu posición, tu estado, qué estaciones oyes o cómo llega la señal, y el nodo responde. Es comportamiento normal de APRS; las órdenes de cambiar cosas siguen pidiendo estar en la lista de operadores.",
-    en:"Answers APRS “queries”: another ham can ask for your position, status, which stations you hear or how the signal arrives, and the node replies. This is normal APRS behaviour; commands that change things still require being on the operators list."},
+    es:"Contesta a las «consultas» APRS: otro radioaficionado puede preguntarte por tu posición, tu estado, qué estaciones oyes o cómo llega la señal, y el nodo responde. Es comportamiento normal de APRS; las órdenes de cambiar cosas van firmadas con la clave del control por radio.",
+    en:"Answers APRS “queries”: another ham can ask for your position, status, which stations you hear or how the signal arrives, and the node replies. This is normal APRS behaviour; commands that change things must be signed with the remote control key."},
+  commentEvery:{
+    es:"Cada cuántas balizas automáticas viaja el comentario. 1 es siempre, como hasta ahora. Con 5, va en una de cada cinco: las demás salen más cortas, ocupan menos aire y gastan menos batería, y en los mapas el comentario se sigue viendo igual. La primera al encender y las que mandas a mano lo llevan siempre.",
+    en:"How often the comment travels with the automatic beacons. 1 means always, as before. With 5 it goes in one out of five: the rest are shorter, take less air time and less battery, and maps keep showing the comment. The first one after power-up and the ones you send by hand always carry it."},
   msgRetries:{
-    es:"Si mandas un mensaje y el otro no acusa recibo, el nodo lo repite cada 30 segundos hasta este número de veces y luego avisa de que no hubo respuesta. 3 es lo normal. Cada reintento ocupa aire, así que no lo subas mucho.",
-    en:"If you send a message and the other station does not acknowledge it, the node repeats it every 30 seconds up to this many times and then reports that there was no answer. 3 is normal. Every retry takes air time, so do not raise it much."},
+    es:"Si mandas un mensaje y el otro no acusa recibo, el nodo lo repite al minuto y luego cada 2 minutos, hasta este número de veces, y luego avisa de que no hubo respuesta. 3 es lo normal. Cada reintento ocupa aire, así que no lo subas mucho.",
+    en:"If you send a message and the other station does not acknowledge it, the node repeats it after 1 minute and then every 2 minutes, up to this many times, and then reports that there was no answer. 3 is normal. Every retry takes air time, so do not raise it much."},
   tncProtocol:{
     es:"Convierte el nodo en un «módem» por USB para programas de APRS del ordenador o del móvil, con cable OTG. Apagado: el puerto es solo nuestro (configurador y consola). TNC2 texto: el programa habla el formato clásico de texto. KISS: formato binario, el que piden APRSdroid (Conexión: TNC, Protocolo: KISS), APRSIS32 y la LoRa APRS App. En KISS manda la aplicación: el nodo deja de enviar sus propias balizas, telemetría y meteorología (solo repite lo que oye y transmite lo que le manda la app). El formato TNC2 no cambia nada de eso. La consola y el configurador siguen funcionando en los tres modos: cambia aquí a «Apagado» para volver a lo de siempre.",
     en:"Turns the node into a USB “modem” for APRS programs on a computer or phone over an OTG cable. Off: the port is ours alone (configurator and console). TNC2 text: the program speaks the classic text format. KISS: binary format, the one APRSdroid (Connection: TNC, Protocol: KISS), APRSIS32 and the LoRa APRS App need. In KISS the application commands: the node stops sending its own beacons, telemetry and weather (it only digipeats what it hears and transmits what the app hands it). TNC2 changes none of that. The console and the configurator keep working in all three modes: switch back to “Off” here to return to normal.",
@@ -1202,6 +1282,57 @@ const HELP = {
     es:"La contraseña de seis cifras que el teléfono pedirá al emparejar por Bluetooth. AHORA MISMO NO SIRVE PARA NADA: el Bluetooth esta fuera de esta version del firmware (ver la casilla de arriba). Se guarda porque es un dato tuyo y no queremos que se pierda, y porque el dia que el Bluetooth vuelva a entrar seguira siendo el PIN bueno. De fabrica es 123456. Cuando el Bluetooth funcione, el nodo lo enseñará en su pantalla en el momento de emparejar, asi que no hace falta memorizarlo; y conviene cambiarlo si el nodo esta en un sitio publico. Tienen que ser exactamente 6 cifras (0-9). Si dejas el campo vacío no se manda y el nodo conserva el PIN que tuviera.",
     en:"The six-digit password your phone will ask for when pairing over Bluetooth. RIGHT NOW IT IS USELESS: Bluetooth is out of this firmware version (see the box above). It is stored because it is your data and we do not want to lose it, and because the day Bluetooth comes back it will still be the right PIN. It is 123456 from the factory. Once Bluetooth works, the node will show it on its screen while pairing, so there is nothing to memorise; and it is worth changing if the node sits in a public place. It must be exactly 6 digits (0-9). If you leave the field empty it is not sent and the node keeps whatever PIN it had.",
   },
+  igateOn:{
+    es:"Conecta el nodo a tu WiFi y al servidor de APRS-IS, y une la radio con Internet. Sigue siendo repetidor si lo tienes encendido: puede hacer las dos cosas. Gasta bastante más que un repetidor, así que es para un nodo enchufado. Con el iGate en marcha el nodo no duerme entre balizas.",
+    en:"Connects the node to your WiFi and to the APRS-IS server, linking radio and Internet. It keeps digipeating if that is on: it can do both. It uses much more power than a digipeater, so it is meant for a node on mains power. While acting as iGate the node does not sleep between beacons."},
+  webModo:{
+    es:"Cuándo se puede configurar el nodo por WiFi. «Cuando haga falta»: el nodo crea su propia red la primera vez, cuando se lo pides en el menú y si falla la de tu casa; y si hace de iGate, la página se abre también desde tu WiFi. «Siempre en la WiFi de casa»: se conecta a tu red aunque no haga de iGate; gasta bastante más, así que es para un nodo enchufado. «Apagado»: solo con el cable.",
+    en:"When the node can be set up over WiFi. “When needed”: it creates its own network the first time, when you ask for it in the menu, and if your home WiFi fails; and if it acts as iGate, the page also opens from your WiFi. “Always on the home WiFi”: it joins your network even when it is not an iGate; it uses much more power, so it is meant for mains power. “Off”: cable only."},
+  webClave:{
+    es:"La clave de la red que crea el nodo y de esta página. Cada nodo se inventa la suya; aquí puedes poner otra, de 8 a 32 letras o cifras, sin espacios ni acentos. Vacía significa «no la toques», y un guion (-) hace que se invente una nueva. Se ve en el menú de la pantalla: WIFI > Ver clave.",
+    en:"The password of the network created by the node and of this page. Each node makes up its own; you can set another one here, 8 to 32 letters or digits, no spaces or accents. Empty means “leave it alone”, and a dash (-) makes up a new one. It is shown in the screen menu: WIFI > Ver clave."},
+  wifiSsid:{
+    es:"El nombre de tu red, tal cual, con mayúsculas y minúsculas. Tiene que ser de 2,4 GHz: estas placas no ven las de 5 GHz. Si cambias de red hay que poner otra vez la clave.",
+    en:"The name of your network, exactly as it is, upper and lower case included. It must be 2.4 GHz: these boards cannot see 5 GHz networks. If you change the network you must type the password again."},
+  wifiPass:{
+    es:"Se guarda dentro del nodo y no se vuelve a enseñar: ni aquí, ni por la consola, ni por radio. Vacía significa «no la toques». Si la red es abierta, pon un guion (-).",
+    en:"It is stored in the node and never shown again: not here, not on the console, not over the radio. Empty means “leave it alone”. For an open network type a dash (-)."},
+  wifiSsid2:{
+    es:"Otra red por si la primera no está: por ejemplo la del móvil. Se puede dejar vacía.",
+    en:"Another network in case the first one is not there: your phone, for example. It can be left empty."},
+  wifiPass2:{
+    es:"La clave de la segunda red. Funciona igual que la primera: vacía no la toca, y un guion (-) es red abierta.",
+    en:"The password of the second network. Same rules as the first one: empty keeps it, a dash (-) means open network."},
+  aprsPasscode:{
+    es:"El número que APRS-IS pide para dejarte subir paquetes. Va con tu indicativo (sin la terminación -10) y se pide a quien lleva los servidores o la aplicación que uses. El nodo comprueba que cuadra con tu indicativo antes de llamar. No se vuelve a enseñar.",
+    en:"The number APRS-IS requires before letting you upload packets. It belongs to your callsign (without the -10 suffix). The node checks that it matches your callsign before connecting. It is never shown again."},
+  aprsServer:{
+    es:"rotate.aprs2.net reparte entre todos los servidores del mundo; euro.aprs2.net, solo entre los de Europa. Si uno falla, el nodo prueba otra vez y le tocará otro.",
+    en:"rotate.aprs2.net spreads the load over every server in the world; euro.aprs2.net uses only the European ones. If one fails the node tries again and gets another."},
+  aprsPort:{
+    es:"14580 es el puerto normal, el que admite filtros. No lo cambies salvo que tu servidor use otro.",
+    en:"14580 is the usual port, the one that accepts filters. Do not change it unless your server uses another one."},
+  aprsFilter:{
+    es:"Qué más quieres que te mande el servidor. Para los mensajes no hace falta nada: llegan solos los de las estaciones que oyes. Solo sirve si pasas objetos a la radio: r/40.4/-3.7/30 son los de 30 km alrededor de ese punto. Un filtro grande no ensucia la radio, pero hace trabajar al nodo para nada.",
+    en:"What else you want the server to send. Messages need nothing: those for the stations you hear arrive on their own. It is only useful if you pass objects to the radio: r/40.4/-3.7/30 means those within 30 km of that point. A wide filter does not fill the radio, but makes the node work for nothing."},
+  igMsgRf:{
+    es:"Si alguien escribe desde Internet a una estación que tu nodo ha oído hace poco, lo emite por radio. Es lo que hace útil a un iGate de ida y vuelta. Lleva un límite para no ocupar el canal. Si silencias el nodo, no emite nada y solo sube.",
+    en:"If somebody on the Internet writes to a station your node has heard recently, it is sent over the radio. This is what makes a two-way iGate useful. It is limited so that it does not fill the channel. If you mute the node it transmits nothing and only uploads."},
+  igOidaMin:{
+    es:"Cuánto tiempo después de oír a una estación se le siguen mandando mensajes. Si tus vecinos balizan cada media hora, 60 está bien.",
+    en:"How long after hearing a station messages are still sent to it. If your neighbours beacon every half hour, 60 is fine."},
+  igObjRf:{
+    es:"Pasa a la radio los objetos que pida el filtro (repetidores, avisos). Cada uno, una vez cada 10 minutos. En LoRa el aire es muy lento: déjalo apagado si no tienes un motivo claro.",
+    en:"Sends to the radio the objects requested by the filter (repeaters, warnings). Each one, once every 10 minutes. LoRa air time is very slow: leave it off unless you have a clear reason."},
+  igSoloInternet:{
+    es:"Mientras haya red, la posición, el estado, la meteorología y la telemetría del nodo van solo a Internet y no gastan radio. Si se cae la red, vuelven a salir por radio. Apagado: van por los dos sitios.",
+    en:"While there is a connection, the node position, status, weather and telemetry go only to the Internet and use no air time. If the connection drops they go back to the radio. Off: they go both ways."},
+  igRespaldo:{
+    es:"Si pasan dos minutos sin Internet, el nodo repite los WIDE1-1 aunque tenga el repetidor apagado: así lo que oye tiene la oportunidad de llegar a otro iGate. Al volver la red, lo deja.",
+    en:"After two minutes without Internet the node repeats WIDE1-1 even if digipeating is off, so that what it hears can still reach another iGate. It stops when the connection is back."},
+  igMeta:{
+    es:"Añade delante de cada paquete una línea con la fuerza de la señal, la velocidad y la frecuencia. Es un formato nuevo que ya usa el iGate de CA2RXU; los servidores que no lo conocen lo ignoran. Apagado es lo normal.",
+    en:"Adds a line before each packet with the signal strength, speed and frequency. It is a new format already used by the CA2RXU iGate; servers that do not know it ignore it. Off is the usual setting."},
 };
 
 
@@ -1212,7 +1343,7 @@ const HELP = {
    arreglo no servia. Con el sello a la vista, se sabe de un vistazo si lo que
    tienes delante es lo ultimo. Cambiar esta fecha CADA VEZ que se toque el
    configurador. */
-const WEB_BUILD = "2026-09-16c";
+const WEB_BUILD = "2026-12-25";
 
 /* ================= schema ================= */
 // Rutas APRS admitidas (campo de saltos), de menos a más.
@@ -1231,6 +1362,7 @@ const SCHEMA = [
    // Los topes no son capricho: el firmware guarda 64 bytes y CORTA EN SILENCIO, asi
    // que si el formulario deja escribir mas, el usuario cree que ha guardado una
    // cosa y en el aire sale otra. Mejor no dejar escribirlo.
+   {key:"commentEvery", type:"int", min:1, max:20, step:1, label:{es:"Comentario cada (balizas)",en:"Comment every (beacons)"}},
    {key:"comment", type:"text", maxlen:64, label:{es:"Comentario",en:"Comment"},
      hint:{es:"Sale al final de cada baliza (máx. 64)",en:"Goes at the end of every beacon (max 64)"}},
    {key:"status", type:"text", maxlen:64, label:{es:"Mensaje de estado",en:"Status message"},
@@ -1277,8 +1409,8 @@ const SCHEMA = [
      hint:{es:"Ocupa menos aire; la ven todos los programas APRS",en:"Less air time; understood by every APRS client"}},
  ]},
  {id:"repetidor", fields:[
-   {key:"digiMode", type:"enum", vals:[0,1,2], label:{es:"Modo repetidor",en:"Digipeater mode"},
-     opts:[{v:0,label:{es:"Apagado",en:"Off"}},{v:1,label:{es:"WIDE1-1",en:"WIDE1-1"}},{v:2,label:{es:"WIDE1-1 + WIDE2-n",en:"WIDE1-1 + WIDE2-n"}}]},
+   {key:"digiMode", type:"enum", vals:[0,1,2,3], label:{es:"Modo repetidor",en:"Digipeater mode"},
+     opts:[{v:0,label:{es:"Apagado",en:"Off"}},{v:1,label:{es:"WIDE1-1",en:"WIDE1-1"}},{v:2,label:{es:"WIDE1-1 + WIDE2-n",en:"WIDE1-1 + WIDE2-n"}},{v:3,label:{es:"Solo WIDE2-n (sitio alto)",en:"WIDE2-n only (high site)"}}]},
    {key:"cadActive", type:"bool", label:{es:"Escuchar antes de hablar",en:"Listen before talk"}},
    {key:"blacklist", type:"text", label:{es:"Lista negra",en:"Blacklist"}, hint:{es:"Separados por espacios; * comodín",en:"Space separated; * wildcard"}},
    {key:"txDisabled", type:"bool", label:{es:"Silenciar (no emitir)",en:"Mute (no TX)"}},
@@ -1296,7 +1428,7 @@ const SCHEMA = [
    {key:"codingRate4", type:"int", min:5, max:8, step:1, reboot:true, label:{es:"Codificación (CR 4/x)",en:"Coding rate (4/x)"}},
    {key:"signalBandwidth", type:"enumf", vals:[62.5,125,250,500], reboot:true, label:{es:"Ancho de banda (kHz)",en:"Bandwidth (kHz)"},
      opts:[{v:62.5,label:{es:"62.5",en:"62.5"}},{v:125,label:{es:"125",en:"125"}},{v:250,label:{es:"250",en:"250"}},{v:500,label:{es:"500",en:"500"}}]},
-   {key:"power", type:"int", min:2, max:22, step:1, label:{es:"Potencia (dBm)",en:"Power (dBm)"}, hint:{es:"E22P: máx 12 (8 dBm ≈ +500 mW; 12 ≈ +1 W). SX1262/SX1278: hasta 22 dBm = salida real",en:"E22P: max 12 (8 dBm ≈ +500 mW; 12 ≈ +1 W). SX1262/SX1278: up to 22 dBm = real output"}},
+   {key:"power", type:"int", min:2, max:22, step:1, label:{es:"Potencia (dBm)",en:"Power (dBm)"}, hint:{es:"E22P: máx 12 (8 dBm ≈ +500 mW; 12 ≈ +1 W). SX1262: hasta 22 dBm = salida real. SX1278 (LilyGO): hasta 20",en:"E22P: max 12 (8 dBm ≈ +500 mW; 12 ≈ +1 W). SX1262: up to 22 dBm = real output. SX1278 (LilyGO): up to 20"}},
  ]},
  {id:"sensores", fields:[
    {key:"wxSensorActive", type:"bool", label:{es:"Meteorología en baliza",en:"Weather in beacon"}},
@@ -1376,10 +1508,33 @@ const SCHEMA = [
    {key:"managers", type:"text", label:{es:"Operadores autorizados",en:"Authorized operators"}, hint:{es:"Indicativos separados por espacios",en:"Space separated callsigns"}},
    {key:"queriesEnabled", type:"bool", label:{es:"Responder consultas APRS",en:"Answer APRS queries"}},
    {key:"msgRetries", type:"int", min:0, max:5, step:1, label:{es:"Reintentos de mensaje sin acuse",en:"Message retries without ack"},
-     hint:{es:"Cada 30 s, como manda el APRS",en:"Every 30 s, as APRS specifies"}},
+     hint:{es:"Al minuto y luego cada 2 minutos",en:"After 1 minute, then every 2 minutes"}},
    {key:"tncProtocol", type:"enum", vals:[0,1,2], label:{es:"Módem TNC (USB)",en:"TNC modem (USB)"},
      hint:{es:"KISS para APRSdroid; en KISS manda la app",en:"KISS for APRSdroid; in KISS the app commands"},
      opts:[{v:0,label:{es:"Apagado",en:"Off"}},{v:1,label:{es:"TNC2 texto",en:"TNC2 text"}},{v:2,label:{es:"KISS (binario)",en:"KISS (binary)"}}]},
+ ]},
+ // Solo aparece si el nodo manda estos ajustes: los que no tienen WiFi no los llevan.
+ {id:"wifi", soloIgate:true, fields:[
+   {key:"wifiSsid", type:"text", maxlen:32, label:{es:"Nombre de la WiFi",en:"WiFi name"}, hint:{es:"De 2,4 GHz",en:"2.4 GHz only"}},
+   {key:"wifiPass", type:"text", maxlen:64, secreto:"wifiPassPuesta", label:{es:"Clave de la WiFi",en:"WiFi password"}, hint:{es:"Vacía = no tocarla · - = red abierta",en:"Empty = keep it · - = open network"}},
+   {key:"wifiSsid2", type:"text", maxlen:32, label:{es:"Segunda WiFi (opcional)",en:"Second WiFi (optional)"}},
+   {key:"wifiPass2", type:"text", maxlen:64, secreto:"wifiPass2Puesta", label:{es:"Clave de la segunda WiFi",en:"Second WiFi password"}},
+   {key:"webModo", type:"enum", vals:[0,1,2], label:{es:"Configurador por WiFi",en:"Setup over WiFi"},
+     opts:[{v:0,label:{es:"Apagado",en:"Off"}},{v:1,label:{es:"Cuando haga falta",en:"When needed"}},{v:2,label:{es:"Siempre en la WiFi de casa",en:"Always on the home WiFi"}}]},
+   {key:"webClave", type:"text", maxlen:32, secreto:"webClavePuesta", label:{es:"Clave del nodo (red propia y página)",en:"Node password (own network and page)"}, hint:{es:"Vacía = no tocarla · - = inventar otra",en:"Empty = keep it · - = make up a new one"}},
+ ]},
+ {id:"igate", soloIgate:true, fields:[
+   {key:"igateOn", type:"bool", label:{es:"Hacer de iGate",en:"Act as iGate"}},
+   {key:"aprsPasscode", type:"text", maxlen:5, secreto:"aprsPasscodePuesto", label:{es:"Passcode de APRS-IS",en:"APRS-IS passcode"}, hint:{es:"El de tu indicativo. Vacío = no tocarlo",en:"The one for your callsign. Empty = keep it"}},
+   {key:"igMsgRf", type:"bool", label:{es:"Pasar mensajes de Internet a la radio",en:"Pass Internet messages to the radio"}},
+   {key:"igRespaldo", type:"bool", label:{es:"Repetir si se cae Internet",en:"Digipeat when the Internet is down"}},
+   {key:"igSoloInternet", type:"bool", label:{es:"Balizas del nodo solo por Internet",en:"Node beacons over the Internet only"}},
+   {key:"igObjRf", type:"bool", label:{es:"Pasar objetos a la radio",en:"Pass objects to the radio"}},
+   {key:"igMeta", type:"bool", label:{es:"Subir también la señal (is2-meta)",en:"Upload signal data too (is2-meta)"}},
+   {key:"igOidaMin", type:"int", min:10, max:240, step:10, label:{es:"Estación oída durante (min)",en:"Station counts as heard for (min)"}},
+   {key:"aprsServer", type:"text", maxlen:47, list:["rotate.aprs2.net","euro.aprs2.net"], label:{es:"Servidor APRS-IS",en:"APRS-IS server"}},
+   {key:"aprsPort", type:"int", min:1, max:65535, step:1, label:{es:"Puerto",en:"Port"}},
+   {key:"aprsFilter", type:"text", maxlen:99, label:{es:"Filtro del servidor",en:"Server filter"}, hint:{es:"Vacío está bien",en:"Empty is fine"}},
  ]},
  // INERTE: el firmware lleva el Bluetooth FUERA de la compilacion desde el
  // 2026-09-13 (rompia el nodo: se quedaba sin pantalla y sin USB). Estos dos
@@ -1394,6 +1549,8 @@ const SCHEMA = [
  ]},
 ];
 
+const CLAVES_IGATE = SCHEMA.filter(s=> s.soloIgate).flatMap(s=> s.fields.map(f=> f.key));
+
 /* ================= state ================= */
 let port=null, reader=null, writer=null, connected=false, rxlog=false, keepReading=false;
 // Modo diagnostico del nodo (runtime, se apaga en cada reinicio). `diagMudo` = esta
@@ -1402,6 +1559,14 @@ let diagOn=false, diagMudo=false;
 let lastStatus=null;   // último estado leído del nodo (GPS, módulo de radio...)
 let modoNodo=null;     // modo de trabajo (0 repetidor, 1 rastreador, 2 ambos)
 let sesiones=[];       // tracks en que se parte el registro (una por encendido)
+// iGate: null hasta que un nodo mande esos ajustes. Dentro, que claves tiene ya puestas.
+let nodoIgate=null, tarjetasIgate=[];
+const SECRETOS = ["wifiPass","wifiPass2","aprsPasscode","webClave"];
+function textoSecreto(f){ return nodoIgate && nodoIgate[f.secreto] ? t("ig_puesta") : t("ig_no_puesta"); }
+// Las claves que el usuario acaba de escribir no pueden acabar ni en el registro de la pagina
+// ni en el JSON exportado.
+function sinSecretos(s){ return s.replace(/"(wifiPass2?|aprsPasscode|webClave)":"(?:[^"\\]|\\.)+"/g, '"$1":"***"')
+  .replace(/^(\s*set\s+(?:wifiPass2?|aprsPasscode|webClave)\s).+/i, "$1***"); }
 let callsignNodo="";   // indicativo del nodo, para nombrar los ficheros de track
 let sesionActual=-1;   // cual se esta viendo
 let logLines=null, lastTrack=null, logTimeout=null;   // trip log capture
@@ -1500,12 +1665,23 @@ function initVolverArriba(){
 function buildForm(){
   const root = $("formSections");
   root.textContent = "";
+  tarjetasIgate = [];
   for (const sec of SCHEMA){
     const card = document.createElement("div");
     card.className = "card";
+    if (sec.soloIgate){
+      tarjetasIgate.push(card);
+      card.style.display = nodoIgate ? "" : "none";
+    }
     const h = document.createElement("h2");
     h.textContent = t("seccion_"+sec.id);
     card.appendChild(h);
+    if (sec.soloIgate){
+      const p = document.createElement("p");
+      p.className = "hint";
+      p.textContent = t(sec.id === "wifi" ? "wifi_intro" : "igate_intro");
+      card.appendChild(p);
+    }
     // Seccion INERTE (el firmware la ignora): aviso rojo bien visible antes de los
     // campos, para que nadie pierda el tiempo tocando algo que no hace nada.
     if (sec.inert){
@@ -1568,7 +1744,8 @@ function buildForm(){
       } else {
         lab.textContent = L(f.label) + " ";
         el = document.createElement("input");
-        el.type = "text";
+        el.type = f.secreto ? "password" : "text";
+        if (f.secreto){ el.autocomplete = "new-password"; el.placeholder = textoSecreto(f); }
         if (f.maxlen) el.maxLength = f.maxlen;
         if (f.list){
           const dl = document.createElement("datalist");
@@ -1968,6 +2145,14 @@ function applyOn(key){
 
 /* ================= config get/set ================= */
 function applyConfig(cfg){
+  if (cfg.igateOn !== undefined){
+    // Un JSON exportado no dice que claves hay puestas: se conserva lo que dijo el nodo.
+    if (cfg.wifiPassPuesta !== undefined || !nodoIgate) nodoIgate = {wifiPassPuesta: !!cfg.wifiPassPuesta,
+      wifiPass2Puesta: !!cfg.wifiPass2Puesta, aprsPasscodePuesto: !!cfg.aprsPasscodePuesto,
+      webClavePuesta: !!cfg.webClavePuesta};
+    for (const k of SECRETOS) if (fields[k]) fields[k].el.placeholder = textoSecreto(fields[k].def);
+  } else if (cfg.tocall !== undefined) nodoIgate = null;   // un nodo sin WiFi (solo el nodo manda tocall)
+  for (const c of tarjetasIgate) c.style.display = nodoIgate ? "" : "none";
   for (const key in fields){
     const {def, el, applyBox} = fields[key];
     const v = cfg[key];
@@ -1987,6 +2172,7 @@ function collectConfig(){
   const cfg = {};
   for (const key in fields){
     const {def, el} = fields[key];
+    if (!nodoIgate && CLAVES_IGATE.includes(key)) continue;   // ese nodo no los tiene
     if (def.type==="bool") cfg[key] = el.checked;
     else if (!applyOn(key)) cfg[key] = 0;          // casilla sin marcar: se manda 0
     else if (def.type==="int") cfg[key] = Math.round(Number(el.value));
@@ -2020,6 +2206,7 @@ const BLEPIN_RE = /^[0-9]{6}$/;
 function validateConfig(cfg){
   for (const key in fields){
     const {def} = fields[key];
+    if (cfg[key] === undefined) continue;          // ajustes que este nodo no tiene
     if (!applyOn(key)) continue;                   // deshabilitado: va 0, no hay nada que revisar
     const esNum = (def.type==="int"||def.type==="float");
     // OJO CON LOS CAMPOS VACIOS: collectConfig() hace Number(""), que es 0 (no NaN),
@@ -2040,6 +2227,14 @@ function validateConfig(cfg){
   const pin = String(cfg.blePin || "").trim();
   if (pin !== "" && !BLEPIN_RE.test(pin)) return "blePin";
   if (Number(cfg.sleepWakeMv) <= Number(cfg.sleepCutMv)) return "sleepWakeMv";
+  if (cfg.igateOn !== undefined){
+    for (const k of ["wifiPass","wifiPass2"]){
+      const n = new TextEncoder().encode(cfg[k] || "").length;
+      if (n > 0 && cfg[k] !== "-" && (n < 8 || n > 64)) return k;
+    }
+    if (!/^([0-9]{0,5}|-)$/.test(cfg.aprsPasscode || "")) return "aprsPasscode";
+    if (!/^[A-Za-z0-9.-]{1,47}$/.test(cfg.aprsServer || "")) return "aprsServer";
+  }
   // ★ Perfiles de uso: EXACTAMENTE los topes que comprueba el firmware (config.cpp)
   //   y su regla anti-duplicado. Se bloquea aquí por el mismo motivo que el mínimo de
   //   la baliza: el nodo aplica la configuración entera o no aplica nada, así que un
@@ -2229,6 +2424,17 @@ function updateNotes(){
   // 8) Bluetooth: esta fuera del firmware. Si esta encendido en la configuracion,
   //    que se sepa que no va a pasar nada.
   if (cfg.bleEnabled) n.push(t("note_ble_off"));
+
+  if (Wifi.hay && num("webModo") === 0) n.push(t("note_web_off"));
+  if (cfg.wifiSsid && !cfg.igateOn && num("webModo") === 1) n.push(t("note_web_casa"));
+
+  // 8b) iGate: lo que falta para que arranque.
+  if (cfg.igateOn){
+    if (!cfg.wifiSsid && !cfg.wifiSsid2) n.push(t("note_ig_wifi"));
+    if (!cfg.aprsPasscode && !nodoIgate.aprsPasscodePuesto) n.push(t("note_ig_pass"));
+    if (cfg.igObjRf && !String(cfg.aprsFilter || "").trim()) n.push(t("note_ig_obj"));
+    if (cfg.symbol === "#" && num("digiMode") === 0) n.push(t("note_ig_symbol"));
+  }
 
   // 9) Consultas por radio: de fabrica vienen apagadas y son una puerta abierta.
   //    Es decision del operador, pero se avisa.
@@ -2686,6 +2892,9 @@ const PLACAS = {
   "T-Echo":          { cut: 3200, wake: 3400 },
   "Faketec HT-RA62": { cut: 3400, wake: 3710 },
   "Faketec E22P":    { cut: 3500, wake: 3710 },
+  "LoRa32 V2.1":     { cut: 3300, wake: 3600 },   // las tres con ESP32 (2026-12-25)
+  "Heltec V3":       { cut: 3300, wake: 3600 },
+  "T-Beam":          { cut: 3300, wake: 3600 },
 };
 const PLACA_PREF = "ea2oy_placa";   // eleccion del usuario, recordada en este navegador
 
@@ -2735,7 +2944,7 @@ function recommendedValues(){
   const placa = placaElegida();
   const bat = placa ? PLACAS[placa] : null;
   return {
-    mode: 2, symbol: "#", comment: "", status: "", msgText: "",
+    mode: 2, symbol: "#", comment: "", commentEvery: 1, status: "", msgText: "",
     // ★ EL TOCALL YA NO SE RECOMIENDA DESDE AQUI (2026-09-21): se quito el campo del
     //   formulario, asi que este boton no lo toca. El nodo lleva APL2OY de fabrica y
     //   solo se cambia por consola (`set tocall ...`). Ver el comentario del esquema.
@@ -2751,7 +2960,7 @@ function recommendedValues(){
     beaconInterval: 30, overlay: "/", posAmbiguity: 0, compressedPos: false,
     digiMode: 2, cadActive: true, blacklist: "", txDisabled: false,
     frequency: 433775000, spreadingFactor: 12, codingRate4: 5,
-    signalBandwidth: 125, power: e22p ? 12 : 22,
+    signalBandwidth: 125, power: e22p ? 12 : (/SX1278/i.test(mod) ? 20 : 22),
     wxSensorActive: true, sendBatteryTelemetry: true, telemetryIntervalMin: 53,
     // ★ CAMPO NUEVO tambien aqui: el intervalo del paquete meteorologico propio (55 por
     // defecto, ver la nota de los tres intervalos mas arriba).
@@ -2888,6 +3097,10 @@ function hayWebSerial(){
    un ordenador con un navegador sin WebSerial (Firefox, por ejemplo), que es
    donde ese mensaje si resuelve el problema. */
 function aplicarAvisoSerial(){
+  if (Wifi.hay !== false){   // la pagina la sirve el nodo (o aun se le esta preguntando)
+    $("avisoMovil").style.display = $("avisoSinSerial").style.display = "none";
+    return;
+  }
   const movil = esMovil();
   const caja = $("avisoMovil");
   const cajaEsc = $("avisoSinSerial");
@@ -2913,7 +3126,206 @@ function aplicarAvisoSerial(){
   }
 }
 
+/* ================= el nodo sirve esta pagina por WiFi =================
+   Las mismas lineas que por el cable: las ordenes van con POST /api/orden y lo que el nodo
+   contesta se recoge preguntando sin parar en /api/sale (ver src/web_servidor.cpp). */
+const Wifi = {
+  // null = preguntando si quien sirve la pagina es un nodo. Por https nunca lo es.
+  hay: location.protocol === "http:" ? null : false,
+  llave:"", clave:"", desde:null, tanda:0, cola:Promise.resolve(), sin:false, nodo:"",
+
+  async pide(ruta, op, ms){
+    const c = new AbortController(), fin = setTimeout(()=> c.abort(), ms || 8000);
+    try{
+      const r = await fetch(ruta, Object.assign({cache:"no-store", signal:c.signal,
+                                                 headers:{"X-Llave":this.llave}}, op));
+      return {status:r.status, cab:r.headers, datos:new Uint8Array(await r.arrayBuffer())};
+    } finally { clearTimeout(fin); }
+  },
+  json(r){ try{ return JSON.parse(new TextDecoder().decode(r.datos)); }catch(e){ return {}; } },
+  async reto(){ return this.json(await this.pide("/api/reto")); },
+
+  async busca(){
+    if (this.hay === false) return;
+    let r = {};
+    try{ r = await this.reto(); }catch(e){}
+    this.hay = r.kacho === 1;
+    document.body.classList.toggle("porwifi", this.hay);
+    aplicarAvisoSerial();
+    if (this.hay) connect();
+  },
+
+  pregunta(motivo){
+    return new Promise((res)=>{
+      const d = $("claveDlg"), i = $("claveInput");
+      $("claveTit").textContent = t("clave_tit") + (this.nodo ? " · " + this.nodo : "");
+      $("claveTxt").textContent = motivo + t("clave_txt");
+      i.value = "";
+      let v = null;
+      $("claveForm").onsubmit = ()=>{ v = i.value.trim(); };
+      $("claveNo").onclick = ()=> d.close();
+      d.onclose = ()=> res(v);
+      d.showModal();
+      i.focus();
+    });
+  },
+
+  // true = dentro. false = el usuario lo ha dejado.
+  async entra(){
+    let motivo = "";
+    for (;;){
+      let q = await this.reto();
+      this.nodo = q.nodo || "";
+      let cuerpo = "";
+      if (!q.libre){
+        if (!this.clave) this.clave = await this.pregunta(motivo) || "";
+        if (!this.clave) return false;
+        q = await this.reto();   // el de antes puede haber caducado mientras se escribia
+        cuerpo = q.reto + " " + hmacHex(this.clave, q.reto);
+      }
+      const r = await this.pide("/api/entra", {method:"POST", body:cuerpo});
+      const j = this.json(r);
+      if (j.ok){ this.llave = j.llave; this.desde = null; return true; }
+      this.clave = "";
+      motivo = r.status === 429 ? t("clave_espera") + (j.espera || 30) + " s. " : t("clave_mala");
+    }
+  },
+
+  // Una detras de otra: dos a la vez podrian llegar cambiadas de orden.
+  manda(linea){
+    const uno = async ()=>{
+      for (let i = 0; i < 6; i++){
+        const r = await this.pide("/api/orden", {method:"POST", body:linea});
+        if (r.status === 200) return true;
+        if (r.status !== 503 && r.status !== 401) return false;
+        await new Promise(s=> setTimeout(s, 700));   // cola llena, o el lector volviendo a entrar
+      }
+      return false;
+    };
+    const p = this.cola.then(uno).catch(()=> false);
+    this.cola = p;
+    return p.then((ok)=>{
+      if (!ok && !this.sin && linea.indexOf('"status"') < 0) toast(t("wifi_noenvia"), true);
+      return ok;
+    });
+  },
+
+  async lee(tanda){
+    let dec = new TextDecoder(), corta = false;
+    while (connected && tanda === this.tanda){
+      try{
+        const r = await this.pide("/api/sale" + (this.desde === null ? "" : "?desde=" + this.desde), {}, 20000);
+        if (tanda !== this.tanda) return;
+        if (r.status === 401){
+          if (!await this.entra()){ disconnect(); return; }
+          lineBuf = ""; dec = new TextDecoder(); corta = false;
+          continue;
+        }
+        if (r.status !== 200) throw new Error("http " + r.status);
+        this.estado(false);
+        this.desde = r.cab.get("X-Hasta");
+        if (r.cab.get("X-Perdido")){ lineBuf = ""; dec = new TextDecoder(); corta = true; }
+        let s = dec.decode(r.datos, {stream:true});
+        if (corta){   // se ha perdido un trozo: hasta el siguiente salto no hay una linea entera
+          const i = s.indexOf("\n");
+          if (i < 0) continue;
+          s = s.slice(i + 1); corta = false;
+        }
+        llegaTexto(s);
+      }catch(e){
+        if (tanda !== this.tanda) return;
+        this.estado(true);
+        await new Promise(s=> setTimeout(s, 1500));
+      }
+    }
+  },
+  estado(sin){
+    if (sin === this.sin) return;
+    this.sin = sin;
+    setConnUI(connected);
+    this.aviso();
+  },
+
+  async conecta(){
+    if (connected) return;
+    try{ if (!await this.entra()) return; }
+    catch(e){ toast(t("wifi_sin"), true); return; }
+    connected = true;
+    this.sin = false;
+    const tanda = ++this.tanda;
+    writer = { write:(b)=> this.manda(new TextDecoder().decode(b).trim()), releaseLock(){} };
+    setConnUI(true);
+    // Primero, saber por donde va la salida: si no, la primera respuesta podria escaparse.
+    try{ this.desde = (await this.pide("/api/sale")).cab.get("X-Hasta"); }catch(e){}
+    this.lee(tanda);
+    await cmdJson({cmd:"get"});
+    pollTimer = setInterval(()=>{ if(connected && !document.hidden && !busy && !this.sin) cmdJson({cmd:"status"}); }, 2500);
+    cmdJson({cmd:"status"});
+  },
+  corta(){ this.tanda++; this.llave = ""; this.clave = ""; this.sin = false; },
+
+  // La linea de arriba: lo primero que hay que hacer, o donde encontrar el nodo despues.
+  aviso(){
+    const a = $("wifiAviso");
+    if (!this.hay || !connected){ a.style.display = "none"; return; }
+    const w = (lastStatus && lastStatus.web) || {}, aqui = location.hostname;
+    a.textContent = "";
+    if (this.sin) a.textContent = t("wifi_sin");
+    else if (w.ip && w.ip !== aqui && !/\.local$/i.test(aqui)){
+      a.textContent = t("wifi_encasa") + " ";
+      for (const d of [w.ip, "kacho-" + callsignNodo.toLowerCase() + ".local"]){
+        const l = document.createElement("a");
+        l.href = "http://" + d + "/"; l.textContent = "http://" + d;
+        a.append(l, "  ");
+      }
+    }
+    else if (/^(N[O0]CALL.*)?$/i.test(callsignNodo)){
+      a.textContent = t("wifi_primeros");
+      if (callsignNodo && !this.abierto){   // sin estrenar: directo a los ajustes
+        this.abierto = true;
+        showPanel("form", $("tabs").children[PANELS.indexOf("form")]);
+      }
+    }
+    else if (!w.ip && w.motivo) a.textContent = t("wifi_falla") + " " + w.motivo;
+    a.style.display = a.textContent ? "block" : "none";
+  },
+};
+
+/* SHA-256 y HMAC a mano: los del navegador solo funcionan por https. */
+function sha256(d){
+  const K = sha256.K || (sha256.K = (()=>{
+    const p = [], raiz = (n, e)=>{ const x = Math.pow(n, e); return ((x - Math.floor(x)) * 4294967296) | 0; };
+    for (let n = 2; p.length < 64; n++) if (!p.some(q=> n % q === 0)) p.push(n);
+    return {k: p.map(n=> raiz(n, 1/3)), h: p.slice(0, 8).map(n=> raiz(n, 1/2))};
+  })());
+  const n = d.length, m = new Uint8Array(((n + 72) >> 6) << 6), v = new DataView(m.buffer), h = K.h.slice(), w = new Int32Array(64);
+  m.set(d); m[n] = 0x80; v.setUint32(m.length - 4, n * 8);
+  const g = (x, r)=> (x >>> r) | (x << (32 - r));
+  for (let o = 0; o < m.length; o += 64){
+    for (let i = 0; i < 64; i++) w[i] = i < 16 ? v.getInt32(o + i * 4)
+      : w[i-16] + w[i-7] + (g(w[i-15],7) ^ g(w[i-15],18) ^ (w[i-15] >>> 3)) + (g(w[i-2],17) ^ g(w[i-2],19) ^ (w[i-2] >>> 10));
+    let [a,b,c,e,f,i2,j,l] = h;   // a b c d · e f g h
+    for (let i = 0; i < 64; i++){
+      const x = l + (g(f,6) ^ g(f,11) ^ g(f,25)) + ((f & i2) ^ (~f & j)) + K.k[i] + w[i] | 0;
+      const y = (g(a,2) ^ g(a,13) ^ g(a,22)) + ((a & b) ^ (a & c) ^ (b & c)) | 0;
+      l = j; j = i2; i2 = f; f = e + x | 0; e = c; c = b; b = a; a = x + y | 0;
+    }
+    [a,b,c,e,f,i2,j,l].forEach((x, i)=>{ h[i] = h[i] + x | 0; });
+  }
+  const r = new Uint8Array(32), rv = new DataView(r.buffer);
+  h.forEach((x, i)=> rv.setInt32(i * 4, x));
+  return r;
+}
+function hmacHex(clave, texto){
+  const en = new TextEncoder(), k = new Uint8Array(64), une = (a, b)=>{ const r = new Uint8Array(a.length + b.length); r.set(a); r.set(b, a.length); return r; };
+  const c = en.encode(clave);
+  k.set(c.length > 64 ? sha256(c) : c);
+  const r = sha256(une(k.map(x=> x ^ 0x5c), sha256(une(k.map(x=> x ^ 0x36), en.encode(texto)))));
+  return Array.from(r, x=> x.toString(16).padStart(2, "0")).join("");
+}
+
 async function connect(){
+  if (Wifi.hay) return Wifi.conecta();
   // El aviso se elige por el MISMO camino que el cartel: en un movil el mensaje
   // que sirve es "necesitas un ordenador", no "usa otro navegador".
   if (esMovil()){ toast(t("nomobile_head") + " " + t("nomobile_short"), true); return; }
@@ -2933,6 +3345,7 @@ async function connect(){
 async function disconnect(){
   clearInterval(pollTimer);
   connected = false;
+  Wifi.corta();
   keepReading = false;
   try{ if (reader) await reader.cancel(); }catch(e){}
   await new Promise(r=>setTimeout(r,200));   // let the read loop release the lock
@@ -2940,6 +3353,15 @@ async function disconnect(){
   try{ if (port){ await port.close(); port=null; } }catch(e){}
   reader = null;
   setConnUI(false);
+}
+function llegaTexto(s){
+  lineBuf += s;
+  let i;
+  while ((i = lineBuf.indexOf("\n")) >= 0){
+    const line = lineBuf.slice(0,i).replace(/\r$/,"");
+    lineBuf = lineBuf.slice(i+1);
+    if (line.length) handleLine(line);
+  }
 }
 async function readLoop(){
   const dec = new TextDecoder();
@@ -2950,13 +3372,7 @@ async function readLoop(){
       while (keepReading){
         const {value, done} = await reader.read();
         if (done) break;
-        lineBuf += dec.decode(value, {stream:true});
-        let i;
-        while ((i = lineBuf.indexOf("\n")) >= 0){
-          const line = lineBuf.slice(0,i).replace(/\r$/,"");
-          lineBuf = lineBuf.slice(i+1);
-          if (line.length) handleLine(line);
-        }
+        llegaTexto(dec.decode(value, {stream:true}));
       }
     }catch(e){ break; } finally { try{reader.releaseLock();}catch(e){} }
   }
@@ -2964,7 +3380,7 @@ async function readLoop(){
 }
 async function rawSend(line){
   if (!writer) return false;
-  log("> "+line, "tx");
+  log("> "+sinSecretos(line), "tx");
   await writer.write(new TextEncoder().encode(line+"\n"));
   return true;
 }
@@ -3138,7 +3554,7 @@ function tituloSesion(s){
   const h = cuando.slice(11, 16);
   let txt = f[2] + "/" + f[1] + " " + h + " UTC";
   txt += " · " + s.pts.length + tx("map_points");
-  // Motivos de las balizas de esta sesion (F primera, S arranque de sesion, R
+  // Motivos de las balizas de esta sesion (F primera, S acaba de parar, R
   // ritmo, C giro, D distancia, M a mano, P parado, L ultima conocida): ayuda a
   // entender por que se mando cada punto.
   const motivos = {};
@@ -3798,6 +4214,7 @@ function onJson(msg){
       // configuracion, asi que sin esto el nombre del fichero del track saldria
       // sin indicativo ("track_...") en vez de "EA2OY-7_...".
       if (msg.config.callsign) callsignNodo = String(msg.config.callsign);
+      Wifi.aviso();
       updateLogWarn();
       toast(msg.persisted ? t("saved") : t("saved_ro"));
     }
@@ -3873,6 +4290,7 @@ function updateStatus(s){
     }
   }catch(e){}
   updateLogWarn();
+  Wifi.aviso();
   const r = s.radio || {};
   const sn = s.sensors || {};
   const g = s.gps || {};
@@ -3892,6 +4310,12 @@ function updateStatus(s){
     [t("mute"), (fields["txDisabled"] && fields["txDisabled"].el.checked) ? t("yes") : t("no")],
     [t("temp")+" / "+t("hum")+" / "+t("press"), (sn.wxChip ? sn.wxChip+" · " : "") + (sn.tempC!==undefined?sn.tempC.toFixed(1):"-") + "C / " + (sn.hum!==undefined?sn.hum.toFixed(0):"-") + "% / " + (sn.hPa!==undefined?sn.hPa.toFixed(1):"-") + "hPa"],
     [t("vbat")+" / "+t("ina"), (sn.vbatDivV!==undefined?sn.vbatDivV.toFixed(2):"-") + "V / " + (sn.inaBusV!==undefined?sn.inaBusV.toFixed(2):"-") + "V " + (sn.inaMa!==undefined?sn.inaMa.toFixed(0):"-") + "mA"],
+    ...(s.web ? [[t("wifi_l"), [s.web.ip ? s.web.red + " · " + s.web.ip : (s.web.motivo || ""),
+        s.web.propia ? t("wifi_propia") + " " + s.web.redPropia : ""].filter(Boolean).join(" · ") || t("wifi_nada")]] : []),
+    ...(s.igate ? [[t("igate_l"), s.igate.listo
+        ? s.igate.fase + " · " + s.igate.servidor + " · " + s.igate.red + " " + s.igate.rssi + " dBm · " + t("ig_subidos") + " " +
+          s.igate.subidos + " · " + t("ig_radio") + " " + s.igate.aRadio + " · " + t("ig_oidas") + " " + s.igate.oidas
+        : s.igate.fase + (s.igate.motivo && s.igate.motivo !== s.igate.fase ? ": " + s.igate.motivo : "")]] : []),
     [t("display"), s.display ? t("yes") : t("no")],
     // ★ USB (2026-09-16): los contadores que contestan a «al nodo se le muere el USB».
     //   `bytes`/`lineas` son de siempre; `bombeo`/`colaMax`/`dentro`/`tirados` los añadió
@@ -3919,8 +4343,10 @@ function updateStatus(s){
 
 /* ================= UI helpers ================= */
 function setConnUI(on){
-  $("connBadge").textContent = on ? "Conectado" : t("disconnected");
-  $("connBadge").className = "badge " + (on ? "ok" : "bad");
+  const bien = on && !Wifi.sin;
+  $("connBadge").textContent = bien ? t("connected_l") : t("disconnected");
+  $("connBadge").className = "badge " + (bien ? "ok" : "bad");
+  Wifi.aviso();
   $("btnConnect").disabled = on;
   $("btnDisconnect").disabled = !on;
   // El boton Conectar esta APAGADO en movil/tablet (ver aplicarAvisoSerial), pero
@@ -3985,7 +4411,7 @@ $("btnLang").onclick = ()=>{
   applyStaticI18n(); buildTabs(); buildForm(); updateRxlogBtn(); updateDiagBtn();
   // El idioma tambien cambia el aviso de movil/tablet, y de paso vuelve a poner el
   // titulo (tooltip) del boton Conectar apagado en el idioma nuevo.
-  aplicarAvisoSerial();
+  setConnUI(connected);
   restoreForm(keep);
   showPanel(panel, $("tabs").children[PANELS.indexOf(panel)]);
   updateGpsLine();
@@ -4032,6 +4458,8 @@ $("btnSave").onclick = async ()=>{
   // se puede guardar sin tener que inventarse un PIN de un Bluetooth que, además,
   // está fuera de esta versión del firmware.
   if (!String(cfg.blePin || "").trim()) delete cfg.blePin;
+  for (const k of SECRETOS) if (!cfg[k]) delete cfg[k];   // vacia = no se toca
+  if (cfg.webClave && cfg.webClave !== "-") Wifi.clave = cfg.webClave;   // para volver a entrar sola
   busy = true;
   await cmdJson({cmd:"set", config: cfg});
   setTimeout(()=>{ busy=false; }, 1500);
@@ -4046,7 +4474,9 @@ if ($("selPlaca")) {
 }
 $("btnRevert").onclick = ()=>{ cmdJson({cmd:"get"}); toast(t("revert_done")); };
 $("btnExport").onclick = ()=>{
-  const blob = new Blob([JSON.stringify(collectConfig(), null, 2)], {type:"application/json"});
+  const cfgExp = collectConfig();
+  for (const k of SECRETOS) delete cfgExp[k];   // ese fichero se comparte
+  const blob = new Blob([JSON.stringify(cfgExp, null, 2)], {type:"application/json"});
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "ea2oy_aprs_config.json";
@@ -4638,6 +5068,7 @@ const Guia = (()=>{
 
   return { alEntrar, respuesta, leeRanuras };
 })();
+Wifi.busca();   // al final: ya existe todo lo que usa
 </script>
 </body>
 </html>

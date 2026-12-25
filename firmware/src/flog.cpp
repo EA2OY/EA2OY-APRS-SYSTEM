@@ -1,7 +1,10 @@
 // flog.cpp — persistent trip/audit log in the internal flash
 //
-// Layout: 32 x 4 KB pages from 0xC8000 to 0xE7FFF (right below the config pages
-// at 0xE8000/0xE9000 and far away from the application, so a log failure can
+// Layout: 29 x 4 KB pages from 0xC8000 to 0xE4FFF. Right above live the
+// remote-control pages (0xE5000/0xE6000, remoto.cpp), the last known position
+// (0xE7000, lastpos.cpp) and the config (0xE8000/0xE9000). Until b164 the ring had
+// 32 pages and its last one WAS 0xE7000: every lap of the log wiped the stored
+// position and the other way round. It is far away from the application, so a log failure can
 // never touch the config). It is a ring: when the last page fills up, the
 // OLDEST page is erased and reused, so the log never "fills up" and the newest
 // data is always kept.
@@ -13,7 +16,7 @@
 //   - nothing is written while the battery is low (same rule as the config):
 //     writing the flash during a brownout is what corrupts it;
 //   - records are appended, so filling a page needs no erase; only recycling a
-//     page erases (32 pages => very low wear).
+//     page erases (29 pages => very low wear).
 //
 // USB safety (hardware lesson, 2026-09-13): every write goes through
 // flogLine() below, which programs the NVMC and waits for READY. That stall
@@ -24,22 +27,26 @@
 // License: GPL-3.0
 
 #include "flog.h"
+#include "nvm.h"
 
 #include <stdarg.h>
 
-#include <nrf.h>
+#include "chip.h"
 
 #include "gps.h"
+#include "perro.h"
 #include "power.h"
 
 namespace {
 
 constexpr uint32_t kLogBase = 0xC8000;   // first log page
 constexpr uint32_t kPageSize = 0x1000;   // 4 KB
-constexpr uint8_t kPages = 32;           // 128 KB total
+constexpr uint8_t kPages = 29;           // 116 KB: 0xC8000..0xE4FFF, ni una mas
 constexpr uint8_t kPageHdr = 8;          // magic(4) + seq(4)
 constexpr uint16_t kMaxRec = 200;        // max payload bytes per record
 constexpr uint32_t kMagic = 0x474F4C41;  // "ALOG"
+static_assert(kLogBase + kPages * kPageSize == 0xE5000,
+              "el registro no puede pisar las paginas del control remoto (0xE5000)");
 
 uint8_t gCurPage = 0;
 uint32_t gCurSeq = 0;
@@ -61,40 +68,6 @@ uint16_t crc16(const uint8_t *d, size_t n) {
   return crc;
 }
 
-void nvmcWaitReady() {
-  while (!NRF_NVMC->READY) {
-  }
-}
-
-void nvmcErasePage(uint32_t addr) {
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een;
-  nvmcWaitReady();
-  NRF_NVMC->ERASEPAGE = addr;
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
-}
-
-// Write an arbitrary byte range (flash needs whole 32-bit words, padded 0xFF).
-void nvmcWriteBytes(uint32_t addr, const uint8_t *data, size_t len) {
-  if (len == 0) return;
-  size_t words = (len + 3) / 4;
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen;
-  nvmcWaitReady();
-  for (size_t i = 0; i < words; i++) {
-    uint32_t w = 0xFFFFFFFFu;
-    uint8_t *p = (uint8_t *)&w;
-    for (size_t b = 0; b < 4; b++) {
-      size_t idx = i * 4 + b;
-      if (idx < len) p[b] = data[idx];
-    }
-    *(volatile uint32_t *)(addr + i * 4) = w;
-    nvmcWaitReady();
-  }
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
-}
-
 uint32_t pageAddr(uint8_t page) {
   return kLogBase + (uint32_t)page * kPageSize;
 }
@@ -106,21 +79,21 @@ uint16_t scanPage(uint8_t page, uint32_t &seq, uint16_t &endOff) {
   seq = 0;
   endOff = kPageHdr;
   uint32_t magic = 0;
-  memcpy(&magic, (const void *)addr, 4);
+  memcpy(&magic, nvmPtr(addr), 4);
   if (magic != kMagic) return 0;
-  memcpy(&seq, (const void *)(addr + 4), 4);
+  memcpy(&seq, nvmPtr(addr + 4), 4);
 
   uint16_t off = kPageHdr;
   uint16_t count = 0;
   while ((uint32_t)off + 4 <= kPageSize) {
     uint8_t hdr[4];
-    memcpy(hdr, (const void *)(addr + off), 4);
+    memcpy(hdr, nvmPtr(addr + off), 4);
     uint16_t len = (uint16_t)(hdr[0] | (hdr[1] << 8));
     uint16_t crc = (uint16_t)(hdr[2] | (hdr[3] << 8));
     if (len == 0 || len > kMaxRec) break;  // 0xFFFF/0 ⇒ free space or cut write
     uint16_t total = (uint16_t)(4 + ((len + 3) & ~3u));
     if ((uint32_t)off + total > kPageSize) break;
-    const uint8_t *payload = (const uint8_t *)(addr + off + 4);
+    const uint8_t *payload = (const uint8_t *)nvmPtr(addr + off + 4);
     if (crc16(payload, len) != crc) break;  // torn record ends the page
     off = (uint16_t)(off + total);
     count++;
@@ -131,11 +104,11 @@ uint16_t scanPage(uint8_t page, uint32_t &seq, uint16_t &endOff) {
 
 bool ensurePage() {
   if (gPageReady) return true;
-  nvmcErasePage(pageAddr(gCurPage));
+  nvmBorra(pageAddr(gCurPage));
   uint8_t hdr[kPageHdr];
   memcpy(hdr, &kMagic, 4);
   memcpy(hdr + 4, &gCurSeq, 4);
-  nvmcWriteBytes(pageAddr(gCurPage), hdr, kPageHdr);
+  nvmEscribeBytes(pageAddr(gCurPage), hdr, kPageHdr);
   gCurOff = kPageHdr;
   gPageReady = true;
   return true;
@@ -250,10 +223,10 @@ bool flogLine(const char *fmt, ...) {
   const uint32_t addr = pageAddr(gCurPage) + gCurOff;
   const uint16_t crc = crc16((const uint8_t *)gBuf, len);
   // Payload first, header last: an interrupted write leaves a dead record.
-  nvmcWriteBytes(addr + 4, (const uint8_t *)gBuf, len);
+  nvmEscribeBytes(addr + 4, (const uint8_t *)gBuf, len);
   uint8_t hdr[4] = {(uint8_t)(len & 0xFF), (uint8_t)(len >> 8),
                     (uint8_t)(crc & 0xFF), (uint8_t)(crc >> 8)};
-  nvmcWriteBytes(addr, hdr, 4);
+  nvmEscribeBytes(addr, hdr, 4);
 
   gCurOff = (uint16_t)(gCurOff + total);
   gLines++;
@@ -298,16 +271,17 @@ void forEachLine(void (*cb)(const char *line, void *ctx), void *ctx) {
     uint16_t off = kPageHdr;
     while ((uint32_t)off + 4 <= kPageSize) {
       uint8_t hdr[4];
-      memcpy(hdr, (const void *)(addr + off), 4);
+      memcpy(hdr, nvmPtr(addr + off), 4);
       uint16_t len = (uint16_t)(hdr[0] | (hdr[1] << 8));
       uint16_t crc = (uint16_t)(hdr[2] | (hdr[3] << 8));
       if (len == 0 || len > kMaxRec) break;
       uint16_t total = (uint16_t)(4 + ((len + 3) & ~3u));
       if ((uint32_t)off + total > kPageSize) break;
-      const uint8_t *payload = (const uint8_t *)(addr + off + 4);
+      const uint8_t *payload = (const uint8_t *)nvmPtr(addr + off + 4);
       if (crc16(payload, len) != crc) break;
       memcpy(line, payload, len);
       line[len] = '\0';
+      perroCome();   // volcar el registro entero por el cable tarda
       cb(line, ctx);
       off = (uint16_t)(off + total);
     }
@@ -362,7 +336,7 @@ void flogStats(Stream &out) {
 
 bool flogClear() {
   if (!powerSafeToWrite()) return false;
-  for (uint8_t p = 0; p < kPages; p++) nvmcErasePage(pageAddr(p));
+  for (uint8_t p = 0; p < kPages; p++) nvmBorra(pageAddr(p));
   gCurPage = 0;
   gCurSeq = 1;
   gCurOff = kPageHdr;

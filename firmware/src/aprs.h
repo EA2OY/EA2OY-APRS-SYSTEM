@@ -18,6 +18,7 @@ struct HeardStation {
   float snr;
   uint32_t ms;
   bool hasPos;
+  bool directa;   // oida sin repetidor por medio
   double lat;
   double lon;
 };
@@ -62,15 +63,15 @@ int16_t aprsSendBannerBeacon(const DigiConfig &cfg, const char *text);
 // -102 = TX muted (cfg.txDisabled), -103 = no valid callsign.
 // ★ THIS IS THE ONLY ROAD TO radioSendFrame(): nothing in the firmware may
 // transmit without going through here, because here live the mute, the callsign
-// rule and the 7-bit ASCII filter. A byte outside 0x20..0x7E in `frame` is
-// replaced by '.' before anything else (APRS is 7-bit text and one accented
-// letter can break the frame at an iGate); the "SRC>DST,PATH:info" structure is
-// left untouched.
+// rule and the 7-bit ASCII filter: accented letters lose the accent and any other
+// byte outside 0x20..0x7E becomes '.'; the "SRC>DST,PATH:info" structure is left
+// untouched. talCual=true (repeated frames, KISS host) sends the bytes as they came.
 // bypassMute lets remote-control replies through while the node is muted (only
 // authorized managers reach that path). useCad=false is for back-to-back frames
 // (telemetry metadata burst).
 int16_t aprsSendTextFrame(const DigiConfig &cfg, const char *frame, size_t len,
-                          bool bypassMute = false, bool useCad = true);
+                          bool bypassMute = false, bool useCad = true,
+                          bool talCual = false);
 
 // --- Digipeater (RX path) ---
 
@@ -80,6 +81,17 @@ void aprsBindConfig(DigiConfig *cfg);
 // RX callback (fits radioSetRxCallback): validates an APRS-LoRa frame,
 // applies blacklist/dedupe and digipeats when the path/mode allow it.
 void aprsHandleRadioPacket(const uint8_t *data, size_t len, float rssi, float snr);
+
+#ifdef CON_IGATE
+// --- lo que usa el iGate (igate.cpp) ---
+enum class AprsInternet : uint8_t { Atendido, Descartado, DeOtro };
+// Un mensaje que ha llegado del servidor. DeOtro: decidir si se pasa a la radio.
+AprsInternet aprsMensajeDeInternet(DigiConfig &cfg, const char *autor, const char *info);
+bool aprsEsNuestra(const DigiConfig &cfg, const char *trama);   // la firma este nodo
+void aprsRuta(const DigiConfig &cfg, char *out, size_t n);      // ",WIDE1-1" o ""
+// La posicion fija, solo por Internet (al entrar en el servidor).
+void aprsBalizaInternet(const DigiConfig &cfg);
+#endif
 
 // Frames digipeated since boot (for the WebSerial status reply).
 uint32_t aprsDigiCount();
@@ -103,10 +115,17 @@ int16_t aprsSendWeather(const DigiConfig &cfg);
 int16_t aprsSendMessage(const DigiConfig &cfg, const char *to, const char *text);
 
 // Pending-message bookkeeping: the node resends an unacknowledged message (same
-// number) every 30 s and gives up after cfg.msgRetries extra attempts. Called
+// number) after 60 s, then every 120 s, and gives up after cfg.msgRetries extra attempts. Called
 // from the main loop; aprsMsgAcked() is called when an ack/rej arrives.
 void aprsMsgTick(const DigiConfig &cfg, uint32_t now);
-bool aprsMsgAcked(uint16_t id, bool rejected);
+
+// Respuesta a quien nos ha escrito: se parte en mensajes de 67 y va a la cola, que vacia
+// aprsRespuestasTick() desde el bucle. aunqueMudo: solo para las ordenes firmadas.
+void aprsResponde(const DigiConfig &cfg, const String &para, const String &texto,
+                  bool aunqueMudo);
+bool aprsRespuestasPendientes();
+void aprsRespuestasTick(const DigiConfig &cfg, uint32_t now);
+bool aprsMsgAcked(const char *de, uint16_t id, bool rejected);
 bool aprsMsgPending(char *to, size_t toLen, uint16_t *id, uint8_t *tries);
 
 // Bulletin for everybody (APRS message to BLNn, group '0'..'9') and APRS object

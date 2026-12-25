@@ -31,6 +31,7 @@
 // ===========================================================================
 
 #include "tracks.h"
+#include "nvm.h"
 
 // ★ TODO este modulo es solo para el T-Echo (ver la explicacion en `tracks.h`: el mapa de
 //   memoria solo se ha comprobado ahi, y el operador decidio que las Faketec se queden como
@@ -88,55 +89,17 @@ uint8_t gUltimoFalloRanura = 0;
 //   confundir con no haberlas escrito. Las variables si pueden quedarse dentro: las lee el mismo
 //   fichero.
 
-/**
- * Espera a que el NVMC este listo, CON TOPE.
- *
- * @return true si quedo listo, false si se agoto el tope.
- * ★ EL TOPE ES GENEROSO A PROPOSITO: un borrado de pagina tarda ~28 ms en este chip, asi que 200 ms
- *   es margen de sobra y sigue siendo un parpadeo para quien lo sufre. Lo que NO vale es esperar
- *   para siempre.
- */
-inline bool nvmcEspera() {
+// Borrar y escribir pasan por nvm.cpp (que lleva el tope y sabe convivir con el Bluetooth).
+// Aqui solo se cuentan, para el diagnostico de `status`.
+bool cuenta(bool ok) {
   gNvmcEsperas++;
-  const uint32_t t0 = millis();
-  while (!NRF_NVMC->READY) {
-    if ((uint32_t)(millis() - t0) > 200u) {
-      gNvmcVencidas++;
-      // Se deja el NVMC en modo lectura antes de salir: si se quedara en modo escritura, la
-      // siguiente lectura de flash podria dar un fallo de bus, y eso si que tumba el aparato.
-      NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren << NVMC_CONFIG_WEN_Pos;
-      return false;
-    }
-  }
-  return true;
-}
-
-/**
- * Borra una pagina. @return false si el NVMC no respondio (ver `nvmcEspera`).
- * ★ DEVUELVE SI HA IDO BIEN: antes no devolvia nada, asi que quien la llamaba **no podia saber** si
- *   el borrado habia ocurrido. Y un borrado que no ocurre deja la escritura siguiente mezclada
- *   (la NVMC solo pasa bits de 1 a 0), o sea una cabecera corrupta y un fallo que aparece lejos.
- */
-bool flashBorraPagina(uint32_t dir) {
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een << NVMC_CONFIG_WEN_Pos;
-  if (!nvmcEspera()) return false;
-  NRF_NVMC->ERASEPAGE = dir;
-  const bool ok = nvmcEspera();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren << NVMC_CONFIG_WEN_Pos;
-  nvmcEspera();
+  if (!ok) gNvmcVencidas++;
   return ok;
 }
-
-/** Escribe una palabra. @return false si el NVMC no respondio (ver `nvmcEspera`). */
-bool flashEscribePalabra(uint32_t dir, uint32_t valor) {
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen << NVMC_CONFIG_WEN_Pos;
-  if (!nvmcEspera()) return false;
-  *(volatile uint32_t *)dir = valor;
-  const bool ok = nvmcEspera();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren << NVMC_CONFIG_WEN_Pos;
-  nvmcEspera();
-  return ok;
-}
+/** Borra una pagina. @return false si no se pudo: quien llama NO debe escribir encima. */
+bool flashBorraPagina(uint32_t dir) { return cuenta(nvmBorra(dir)); }
+/** Escribe una palabra. @return false si no se pudo. */
+bool flashEscribePalabra(uint32_t dir, uint32_t valor) { return cuenta(nvmEscribe(dir, &valor, 1)); }
 
 // ------------------------------------------------------------------ lectura
 // La flash mapeada se lee como memoria normal, pero por puntero volatile para que el compilador

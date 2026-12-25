@@ -4,31 +4,34 @@
 
 # Kacho System · firmware APRS por LoRa en 433 MHz
 
-**Repetidor y rastreador APRS para placas Faketec y LilyGO T-Echo. Sin internet, sin cuotas y sin cobertura de móvil.**
+**Repetidor, rastreador e iGate APRS para Faketec, LilyGO T-Echo y placas ESP32. Sin cuotas y sin cobertura de móvil.**
 
 Repite lo que oye, publica dónde estás y aguanta solo en el monte.
 
-[![Descargar el firmware b164](https://img.shields.io/badge/Firmware%20b164-Descargar-32d77b?style=for-the-badge&logo=github&logoColor=white)](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/flasher.html)
+[![Descargar el firmware](https://img.shields.io/badge/Firmware-Descargar-32d77b?style=for-the-badge&logo=github&logoColor=white)](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/flasher.html)
 [![Configurador web](https://img.shields.io/badge/Configurador-Abrir-1fa0b8?style=for-the-badge&logo=googlechrome&logoColor=white)](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/)
 [![Manual de usuario](https://img.shields.io/badge/Manual-PDF-f0a63a?style=for-the-badge&logo=readthedocs&logoColor=white)](assets/Manual_Kacho_System.pdf)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Invítame%20a%20un%20café-ff5e5b?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/ea2oy)
 
 [![Estado: alpha](https://img.shields.io/badge/estado-alpha-c0392b)](#-estado)
-[![Placa: nRF52840 + SX1262](https://img.shields.io/badge/placa-nRF52840%20·%20SX1262-555)](#-es-para-mi-placa)
+[![Placas: nRF52840 y ESP32](https://img.shields.io/badge/placas-nRF52840%20·%20ESP32-555)](#-es-para-mi-placa)
 [![Red: LoRa APRS 433,775 MHz](https://img.shields.io/badge/red-LoRa%20APRS%20433%2C775%20MHz-2ea44f)](#-ficha-técnica)
 [![Licencia GPL v3](https://img.shields.io/badge/licencia-GPL%20v3-blue)](LICENSE)
 
-[Pantallas](#-así-se-ve) · [Qué hace](#-qué-hace) · [Resiliencia](#%EF%B8%8F-aguanta-solo-en-el-monte) · [Control remoto](#%EF%B8%8F-control-remoto-por-radio) · [¿Es para mi placa?](#-es-para-mi-placa) · [Instalar](#-instalar) · [Guiado](#-guiado-y-vuelta-a-casa-t-echo) · [App Android](#-la-app-android) · [Manuales](#-manuales) · [English](#-english)
+[Pantallas](#-así-se-ve) · [Qué hace](#-qué-hace) · [iGate y WiFi](#-igate-y-configuración-por-wifi-esp32) · [Resiliencia](#%EF%B8%8F-aguanta-solo-en-el-monte) · [Control remoto](#%EF%B8%8F-control-remoto-por-radio) · [¿Es para mi placa?](#-es-para-mi-placa) · [Instalar](#-instalar) · [Guiado](#-guiado-y-vuelta-a-casa-t-echo) · [App Android](#-la-app-android) · [Manuales](#-manuales) · [English](#-english)
 
 </div>
 
 > [!WARNING]
-> **Es una versión alpha.** Está probada en el aire con la Faketec + HT-RA62, el T-Echo y el T-Echo Plus. La Faketec con el módulo E22P compila, pero está sin probar: mira [cómo va cada una](#-es-para-mi-placa).
+> **Es una versión alpha, y hay dos para elegir:**
+> - **b164, la recomendada.** Probada en el aire con la Faketec + HT-RA62, el T-Echo y el T-Echo Plus.
+> - **b167, la nueva.** Trae todo lo que se cuenta aquí, pero **solo se ha probado en el ordenador, en ningún aparato**. Es la única para las placas ESP32. Pruébala en la mesa, no en un sitio al que cueste subir.
+>
 > Hace falta **licencia de radioaficionado**, y **no transmitas nunca sin antena**.
 
 Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale en mapas como [aprs.fi](https://aprs.fi). **Kacho System** convierte una placa pequeña y barata en un nodo de esa red. Déjalo en un tejado con un panel solar y repetirá a los demás. Mételo en la mochila y dirá por dónde vas.
 
-**No es un iGate:** estas placas no tienen wifi. El nodo habla solo por radio, y para salir en los mapas tiene que oírlo algún iGate, directamente o a través de un repetidor.
+**¿Es un iGate?** Con una placa **ESP32**, sí: sube a Internet lo que oye. La Faketec y los T-Echo no tienen WiFi, así que para salir en los mapas tiene que oírlos algún iGate, directamente o a través de un repetidor.
 
 ## 📺 Así se ve
 
@@ -73,12 +76,13 @@ Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale 
 | 📍 **Rastreador** | Emite más si vas rápido y menos si vas despacio. Marca los giros. Perfiles de a pie, bici y coche. |
 | ☀️ **Aguanta con el sol** | Con la batería baja avisa por radio y se duerme. Cuando el panel la recupera, despierta solo. [Cómo lo hace](#%EF%B8%8F-aguanta-solo-en-el-monte). |
 | 🎛️ **Control remoto** | Pregúntale cómo está o cámbiale ajustes con un mensaje APRS. [Las órdenes](#%EF%B8%8F-control-remoto-por-radio). |
+| 🌐 **iGate** (ESP32) | Une la radio con Internet por tu WiFi. [Cómo va](#-igate-y-configuración-por-wifi-esp32). |
 | 🧭 **Guiado** (T-Echo) | Te lleva por una ruta GPX o te devuelve por donde has venido. |
 | 🌦️ **Tiempo y telemetría** | Con un sensor, sale en aprs.fi como estación meteorológica, con sus gráficas. |
 | ✉️ **Mensajes** | Mensajes con acuse y reintentos, boletines y objetos en el mapa de los demás. |
 | 💾 **Registro de viaje** | Guarda los recorridos en su memoria, sobrevive a los apagones y se descarga en GPX, KML o CSV. |
 | 🔌 **Módem para otros programas** | TNC por USB en KISS o TNC2, para APRSdroid y compañía. |
-| ⚙️ **Se configura sin instalar nada** | Desde Chrome o Edge, con ayuda en cada casilla. O desde el móvil, con la app. |
+| ⚙️ **Se configura sin instalar nada** | Desde Chrome o Edge, con ayuda en cada casilla. Desde el móvil, con la app. Y en las ESP32, por WiFi y sin cable. |
 
 **Nunca se inventa una posición.** Si el rastreador no tiene GPS, no manda posición: avisa de que está buscando satélites. Con dos toques puedes mandar la última buena, con su hora real y el aviso `ULTIMA CONOCIDA`.
 
@@ -104,6 +108,30 @@ Con APRS mandas tu posición, el tiempo que hace o un mensaje por radio, y sale 
 [Todas las funciones, en una lista](docs/FUNCIONES.md).
 
 </details>
+
+## 🌐 iGate y configuración por WiFi (ESP32)
+
+> [!NOTE]
+> Nuevo en la **b167**, para LoRa32 V2.1, Heltec V3 y T-Beam. Probado en el ordenador con una red simulada; **falta probarlo en una placa**.
+
+**Se configura desde el móvil, sin cable y sin instalar nada:**
+
+1. El nodo nuevo crea su propia red, **Kacho-XXXX**, y la pantalla enseña el nombre y la clave.
+2. Conéctate con el móvil. Si la página no sale sola, abre `http://4.3.2.1`.
+3. Pon tu indicativo, tu posición y tu WiFi. Es el configurador de siempre, con todos los ajustes de tu placa.
+
+Después puedes abrirlo desde la WiFi de casa, con la clave del nodo. Si esa WiFi falla, el nodo vuelve a crear la suya. Y cuando nadie la usa, la apaga para no gastar.
+
+**Como iGate:**
+
+| | |
+| :--- | :--- |
+| ⬆️ **Sube** | Lo que oye por radio y lo que emite él |
+| ⬇️ **Baja** | Los mensajes para estaciones que ha oído hace poco, con límite para no llenar el canal |
+| 🔁 **Si se cae Internet** | A los dos minutos empieza a repetir `WIDE1-1`, por si otro iGate los oye |
+| 🔑 **Tus claves** | La de la WiFi y el passcode no se vuelven a enseñar ni se cambian por radio |
+
+[Los detalles, en el manual](MANUAL_USUARIO.md).
 
 ## 🛡️ Aguanta solo en el monte
 
@@ -139,13 +167,14 @@ Un repetidor en una cumbre no puede fallar: si se queda colgado o pierde la conf
 | Faketec + HT-RA62 | 3,40 V | 3,71 V |
 | Faketec + E22P-433M30S | 3,50 V | 3,71 V |
 | T-Echo y T-Echo Plus | 3,20 V | 3,40 V |
+| Placas ESP32 (b167) | 3,30 V | 3,60 V |
 
 Son las de fábrica y se cambian en el configurador. En la Faketec sirven igual para litio y para 3 pilas NiMH. Enchufado al USB no se duerme nunca.
 
 </details>
 
 > [!NOTE]
-> **En la próxima versión** (escrito, sin probar en las placas): un vigilante que reinicia el nodo si se queda colgado 2 minutos, otro que reinicia el GPS si deja de responder y, en la Faketec, la radio se recupera sola si falla.
+> **Nuevo en la b167** (sin probar en las placas): un vigilante que reinicia el nodo si se queda colgado 2 minutos, otro que reinicia el GPS si deja de responder y, en la Faketec, la radio se recupera sola si falla.
 
 ## 🎛️ Control remoto por radio
 
@@ -170,15 +199,15 @@ Los nombres de los ajustes están en el [protocolo](docs/protocol_config_v1.md).
 > [!CAUTION]
 > **La b164 solo mira el indicativo de quien manda**, y en APRS cualquiera puede escribir el de otro. Actívalo solo donde lo necesites. Y cuidado al cambiar la frecuencia o la potencia a distancia: puedes dejarlo sordo hasta que subas.
 
-**Lo que viene en la próxima versión.** Está escrito y probado en el PC, pero **falta compilarlo y probarlo en las placas**:
+**Con la b167 cambia para mejor.** Está probado en el ordenador, pero **falta probarlo en las placas**:
 
 | | |
 | :--- | :--- |
-| 🔐 **Órdenes con clave** | Lo que cambia algo irá firmado. Nadie podrá mandar con tu indicativo ni repetir una orden grabada |
-| ⏪ **Cambios a prueba** | Frecuencia, potencia, modo o tensiones durarán 10 minutos. Si no los confirmas, se deshacen solos |
+| 🔐 **Órdenes con clave** | Lo que cambia algo va firmado. Nadie puede mandar con tu indicativo ni repetir una orden grabada |
+| ⏪ **Cambios a prueba** | Frecuencia, potencia, modo o tensiones duran 10 minutos. Si no los confirmas, se deshacen solos |
 | 🪪 **Cambiar el indicativo a distancia** | También a prueba, y se confirma llamando al nuevo |
-| 🌩️ **Dormirlo un rato** | `storm 60` lo dormirá una hora, por si viene tormenta |
-| 📱 **Desde la app** | Con el móvil enchufado a otro nodo |
+| 🌩️ **Dormirlo un rato** | `storm 60` lo duerme una hora, por si viene tormenta |
+| 🔌 **Lo más delicado, solo por cable** | Borrarlo entero o devolverlo a los valores de fábrica ya no se puede por radio |
 
 ## 🔎 ¿Es para mi placa?
 
@@ -188,22 +217,31 @@ Los nombres de los ajustes están en el [protocolo](docs/protocol_config_v1.md).
 | ✅ **LilyGO T-Echo Plus** | Sí | Probada en el aire. Falta probar el guiado andando por la calle |
 | ✅ **LilyGO T-Echo** | Sí | Probada en el aire. Falta probar el guiado andando por la calle |
 | ⚠️ **Faketec / ProMicro + E22P-433M30S** (1 W) | Sí | Compila. Sin probar en la placa |
-| ⛔ **Placas ESP32** (Heltec, TTGO, T-Beam) | No | Para esas mira el [firmware de CA2RXU](https://github.com/richonguzman/LoRa_APRS_iGate) |
+| 🧪 **LilyGO LoRa32 V2.1** (T3), 433 MHz | Sí, con iGate | Solo b167. Sin probar en la placa |
+| 🧪 **Heltec WiFi LoRa 32 V3 y V3.2**, 433 MHz | Sí, con iGate | Solo b167. Sin probar en la placa |
+| 🧪 **LilyGO T-Beam V1.0 a V1.2**, 433 MHz con SX1278 | Sí, con iGate | Solo b167. Sin probar en la placa |
+| ⛔ **Las de 868/915 MHz, el T-Beam con SX1262 y el Supreme** | No | Para esas mira el [firmware de CA2RXU](https://github.com/richonguzman/LoRa_APRS_iGate) |
 
-Todas llevan el chip **nRF52840** y la radio **SX1262**. Las Faketec usan pantalla OLED y los T-Echo, tinta electrónica. Los sensores son opcionales y se detectan solos: BMP280, BME280, BME680, AHT20 e INA219.
+**¿Tienes una ESP32 de estas?** Me falta quien la pruebe: [cuéntame cómo te ha ido](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/issues).
+
+Los T-Echo llevan tinta electrónica y las demás, pantalla OLED. Los sensores son opcionales y se detectan solos: BMP280, BME280, BME680, AHT20 e INA219.
 
 ## ⚡ Instalar
+
+### Faketec y T-Echo
 
 **1. Guarda lo que traía tu placa.** Toca dos veces el botón de reset: aparece una unidad de memoria. Copia su contenido al ordenador y así podrás volver atrás.
 
 **2. Baja el fichero de tu placa** desde la [guía de grabación](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/flasher.html) o de aquí:
 
-| Tu placa | Fichero |
-| :--- | :--- |
-| Faketec + **HT-RA62** | [Faketec_HT-RA62_433.uf2](firmware/release/KachoSystem_v1.0alpha_b164_Faketec_HT-RA62_433.uf2) |
-| Faketec / ProMicro + **E22P-433M30S** | [Faketec_E22P-433M30S.uf2](firmware/release/KachoSystem_v1.0alpha_b164_Faketec_E22P-433M30S.uf2) |
-| **LilyGO T-Echo** | [LilyGO_T-Echo_S140v7.uf2](firmware/release/KachoSystem_v1.0alpha_b164_LilyGO_T-Echo_S140v7.uf2) |
-| **LilyGO T-Echo Plus** | [LilyGO_T-Echo-Plus_S140v7.uf2](firmware/release/KachoSystem_v1.0alpha_b164_LilyGO_T-Echo-Plus_S140v7.uf2) |
+| Tu placa | Recomendada | Nueva, sin probar |
+| :--- | :--- | :--- |
+| Faketec + **HT-RA62** | [b164](firmware/release/KachoSystem_v1.0alpha_b164_Faketec_HT-RA62_433.uf2) | [b167](firmware/release/KachoSystem_v1.0alpha_b167_Faketec_HT-RA62_433.uf2) |
+| Faketec / ProMicro + **E22P-433M30S** | [b164](firmware/release/KachoSystem_v1.0alpha_b164_Faketec_E22P-433M30S.uf2) | [b167](firmware/release/KachoSystem_v1.0alpha_b167_Faketec_E22P-433M30S.uf2) |
+| **LilyGO T-Echo** | [b164](firmware/release/KachoSystem_v1.0alpha_b164_LilyGO_T-Echo_S140v7.uf2) | [b167](firmware/release/KachoSystem_v1.0alpha_b167_LilyGO_T-Echo_S140v7.uf2) |
+| **LilyGO T-Echo Plus** | [b164](firmware/release/KachoSystem_v1.0alpha_b164_LilyGO_T-Echo-Plus_S140v7.uf2) | [b167](firmware/release/KachoSystem_v1.0alpha_b167_LilyGO_T-Echo-Plus_S140v7.uf2) |
+
+Si ya tienes el nodo configurado y vas a probar la b167, guarda antes una copia con **Exportar JSON**.
 
 > [!CAUTION]
 > **En los T-Echo, mira antes el fichero `INFO_UF2.TXT`** de esa unidad. Tiene que poner **`S140 version 7.x`**. Si pone 6, no lo grabes: pisarías parte del cargador y la placa podría quedar inservible.
@@ -214,25 +252,46 @@ Todas llevan el chip **nRF52840** y la radio **SX1262**. Las Faketec usan pantal
 
 **5. Compruébalo.** Búscate en [aprs.fi](https://aprs.fi) o en la web de un iGate cercano. Lo que cuenta es la radio, no la pantalla.
 
+### Placas ESP32
+
+| Tu placa | Fichero |
+| :--- | :--- |
+| **LilyGO LoRa32 V2.1** | [LilyGO_LoRa32_V2.1_433.bin](firmware/release/KachoSystem_v1.0alpha_b167_LilyGO_LoRa32_V2.1_433.bin) |
+| **Heltec V3 y V3.2** | [Heltec_V3_y_V3.2_433.bin](firmware/release/KachoSystem_v1.0alpha_b167_Heltec_V3_y_V3.2_433.bin) |
+| **LilyGO T-Beam V1.0 a V1.2** (SX1278) | [LilyGO_T-Beam_V1.0-V1.2_SX1278_433.bin](firmware/release/KachoSystem_v1.0alpha_b167_LilyGO_T-Beam_V1.0-V1.2_SX1278_433.bin) |
+
+1. **Pon la antena** y abre el [grabador de Espressif](https://espressif.github.io/esptool-js/) con Chrome o Edge.
+2. Enchufa la placa y pulsa **Connect**. Si la Heltec no conecta, mantén PRG, pulsa RST y suelta.
+3. Si llevaba **otro** firmware, pulsa antes **Erase Flash**. Borra todo lo que tuviera.
+4. Escribe la dirección **`0x0`**, elige el fichero y pulsa **Program**.
+5. Pulsa reset y [configúralo por WiFi](#-igate-y-configuración-por-wifi-esp32).
+
 <details>
 <summary><b>Comprobar que el fichero ha llegado entero (SHA-256)</b></summary>
 
 <br>
 
-| Fichero | Fecha | Bytes | SHA-256 |
-|---|---|---|---|
-| `KachoSystem_v1.0alpha_b164_Faketec_E22P-433M30S.uf2` | 2026-09-22 | 744960 | `1D986E9A1A62313154F9C9C57C3B697FC451CBBF66128AC33C385D695A0EDBD4` |
-| `KachoSystem_v1.0alpha_b164_Faketec_HT-RA62_433.uf2` | 2026-09-22 | 744960 | `DFBA1269F179D151361DB8A15C86332084A9FB4C00897259BBB40118869D0772` |
-| `KachoSystem_v1.0alpha_b164_LilyGO_T-Echo-Plus_S140v7.uf2` | 2026-09-22 | 1096192 | `B68163875C0C8E245E1D82AB715765871A196A1E39710AF895A6C3484F97C188` |
-| `KachoSystem_v1.0alpha_b164_LilyGO_T-Echo_S140v7.uf2` | 2026-09-22 | 1092096 | `8BAB4A9D0B1CEE1F9DB596A371C999828E11C012EE818959168B749643C58994` |
+| Fichero | Bytes | SHA-256 |
+|---|---|---|
+| `KachoSystem_v1.0alpha_b164_Faketec_E22P-433M30S.uf2` | 744960 | `1D986E9A1A62313154F9C9C57C3B697FC451CBBF66128AC33C385D695A0EDBD4` |
+| `KachoSystem_v1.0alpha_b164_Faketec_HT-RA62_433.uf2` | 744960 | `DFBA1269F179D151361DB8A15C86332084A9FB4C00897259BBB40118869D0772` |
+| `KachoSystem_v1.0alpha_b164_LilyGO_T-Echo-Plus_S140v7.uf2` | 1096192 | `B68163875C0C8E245E1D82AB715765871A196A1E39710AF895A6C3484F97C188` |
+| `KachoSystem_v1.0alpha_b164_LilyGO_T-Echo_S140v7.uf2` | 1092096 | `8BAB4A9D0B1CEE1F9DB596A371C999828E11C012EE818959168B749643C58994` |
+| `KachoSystem_v1.0alpha_b167_Faketec_E22P-433M30S.uf2` | 858624 | `C1A445511758CF4B71E72024CA175E2DFCE10557E2E7FE40B6361BDF6DF12F13` |
+| `KachoSystem_v1.0alpha_b167_Faketec_HT-RA62_433.uf2` | 858624 | `3F377D68FD4AB922D3522E1B7B9D3D032DA5B59C77D55A792998D029AA5E642A` |
+| `KachoSystem_v1.0alpha_b167_Heltec_V3_y_V3.2_433.bin` | 1411552 | `BACF619A63E4BE2719EF3402B184A7868886A72850D4997DECFAE129BEAF5F99` |
+| `KachoSystem_v1.0alpha_b167_LilyGO_LoRa32_V2.1_433.bin` | 1461488 | `2DC819AB5DDEDB55188337A28BC24F326078371AEECDE94EF5086A7ED141EAED` |
+| `KachoSystem_v1.0alpha_b167_LilyGO_T-Beam_V1.0-V1.2_SX1278_433.bin` | 1503936 | `75DB69D0D74BB7CD46A9CE1B3C38C4F4C5284AC9E2DB37A750FD5BAD788E5722` |
+| `KachoSystem_v1.0alpha_b167_LilyGO_T-Echo-Plus_S140v7.uf2` | 909824 | `DC8F4FD13C4DA13A7838ABDEB0B2EA3CD00E0A977623E43E03F57314BB8E9DE8` |
+| `KachoSystem_v1.0alpha_b167_LilyGO_T-Echo_S140v7.uf2` | 906240 | `DB31BA7CD12619D83623DBD9FB4FE072870C090753265DA7074EDAEC5FCEAF7F` |
 
 En PowerShell, dentro de la carpeta de descargas:
 
 ```powershell
-Get-FileHash .\KachoSystem_*.uf2 -Algorithm SHA256
+Get-FileHash .\KachoSystem_* -Algorithm SHA256
 ```
 
-El nodo dice por USB qué versión lleva (`1.0alpha b164`), y coincide con el nombre del fichero.
+El nodo dice por USB qué versión lleva (por ejemplo, `1.0alpha b167`), y coincide con el nombre del fichero.
 
 </details>
 
@@ -249,9 +308,12 @@ pio run -e faketec_sx1262_433      # Faketec + HT-RA62
 pio run -e faketec_e22p_433        # Faketec + E22P-433M30S
 pio run -e techo_s140v7            # LilyGO T-Echo
 pio run -e techo_plus_s140v7       # LilyGO T-Echo Plus
+pio run -e lora32_v21              # LilyGO LoRa32 V2.1
+pio run -e heltec_v3               # Heltec V3 y V3.2
+pio run -e tbeam                   # LilyGO T-Beam con SX1278
 ```
 
-El resultado queda en `.pio/build/<entorno>/firmware.uf2`.
+El resultado queda en `.pio/build/<entorno>/`: `firmware.uf2`, o `firmware_completo.bin` en las ESP32. El código de esta carpeta es el de la b167; el de la b164 está en la [etiqueta b164](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/tree/b164).
 
 </details>
 
@@ -295,6 +357,7 @@ En la pantalla tienes una flecha, el dibujo de la ruta, cuánto te desvías y cu
 
 - **Se conecta con un cable USB-C a USB-C.** Este firmware no tiene Bluetooth.
 - **Es una versión de pruebas**, fuera de la tienda y con firma de desarrollo. Android te avisará al instalarla.
+- **Todavía es la de la b164**: lleva dentro ese firmware y no conoce los ajustes nuevos.
 - **No manda nada a ningún servidor.** Solo habla con el nodo que le enchufes.
 
 <sub>SHA-256: `05372321197F61E2B2E0C8840A32098CDEC6D552DF2876544EC4346BFED76D7C` · 7,6 MB</sub>
@@ -312,15 +375,17 @@ En la pantalla tienes una flecha, el dibujo de la ruta, cuánto te desvías y cu
 
 ## 🧪 Estado
 
-**Versión 1.0 alpha, b164.** Estos fallos ya los conocemos:
+**Fallos conocidos de la b164**, la recomendada:
 
+- **Al repetir** puede estropear los acentos y las posiciones Mic-E de algunos equipos Kenwood y Yaesu.
+- **En las Faketec sin sensor INA219**, la tensión de batería que se ve y se emite está mal. El apagado por batería baja sí mide bien.
 - **«Ahorro de GPS» no ahorra.** En modo repetidor, el nodo apaga el GPS y lo vuelve a encender enseguida.
 - **En el menú de la Faketec no se puede borrar una letra.** Escribe los textos desde el configurador.
 - **«Fijar coords»** guarda la posición antes de los 20 segundos que debería esperar. Mejor úsalo cuando el GPS lleve un rato con buena señal.
 - **Si el canal está ocupado** cuando toca la baliza del repetidor, se pierde hasta la siguiente.
 - **El control remoto** solo mira el indicativo, y se puede imitar. [Más detalles](#%EF%B8%8F-control-remoto-por-radio).
 
-**En camino.** Todo eso está ya corregido en el código de la próxima versión, junto con un menú del T-Echo más sencillo, mensajes que se contestan desde la pantalla y control remoto con clave. **Falta compilarlo y probarlo en las placas**, así que todavía no está publicado.
+**En la b167 todo eso está corregido.** También trae un menú del T-Echo más sencillo, mensajes que se contestan desde la pantalla, control remoto con clave, las tres placas ESP32, el iGate y la configuración por WiFi. Está probada a fondo en el ordenador, pero **falta probarla en las placas**.
 
 ¿Has encontrado otro? [Cuéntamelo](https://github.com/EA2OY/EA2OY-APRS-SYSTEM/issues), con tu placa y la versión.
 
@@ -329,8 +394,8 @@ En la pantalla tienes una flecha, el dibujo de la ruta, cuánto te desvías y cu
 | | |
 | :--- | :--- |
 | **Red** | 433,775 MHz · LoRa SF12 · 125 kHz · CR 4/5 |
-| **Potencia** | Hasta 22 dBm con HT-RA62 · hasta 1 W con E22P |
-| **Chip** | nRF52840, 1 MB de flash y 256 KB de RAM |
+| **Potencia** | Hasta 22 dBm con HT-RA62 y Heltec V3 · 20 dBm con LoRa32 y T-Beam · hasta 1 W con E22P |
+| **Chip** | nRF52840, o ESP32 / ESP32-S3 en las placas con WiFi |
 | **Alimentación** | Una celda de litio, 3 pilas NiMH o USB |
 | **Dormido** | Unos 0,4 mA en la Faketec |
 | **Pantalla** | OLED de 128×64 · tinta electrónica de 200×200 en los T-Echo |
@@ -365,10 +430,12 @@ Licencia **[GPL v3](LICENSE)**, **sin garantía de ningún tipo**. [Avisos de te
 
 ## 🌍 English
 
-**Kacho System is APRS-over-LoRa firmware for 433 MHz: a digipeater and GPS tracker for nRF52840 boards with an SX1262 radio.** It repeats what it hears, reports where you are and looks after itself on a hilltop. It is **not an iGate**: these boards have no Wi-Fi, so an iGate has to hear it for you to show up on [aprs.fi](https://aprs.fi).
+**Kacho System is APRS-over-LoRa firmware for 433 MHz: a digipeater and GPS tracker for nRF52840 boards, and also an iGate on ESP32 boards.** It repeats what it hears, reports where you are and looks after itself on a hilltop. The nRF52840 boards have no Wi-Fi, so an iGate has to hear them for you to show up on [aprs.fi](https://aprs.fi).
 
 > [!WARNING]
-> **Alpha version.** You need an amateur radio licence, and never transmit without an antenna. The device screens and the manuals are in Spanish; the web configurator is also in English.
+> **Alpha version, with two builds.** **b164 is the recommended one**, tested on the air. **b167 is new and has only been tested on a PC, never on a board**; it is the only one for ESP32. Try it on the bench first.
+>
+> You need an amateur radio licence, and never transmit without an antenna. The device screens and the manuals are in Spanish; the web configurator is also in English.
 
 | Board | Status |
 | :--- | :--- |
@@ -376,11 +443,16 @@ Licencia **[GPL v3](LICENSE)**, **sin garantía de ningún tipo**. [Avisos de te
 | ✅ **LilyGO T-Echo Plus** | Tested on the air. Route guidance still needs an outdoor test |
 | ✅ **LilyGO T-Echo** | Tested on the air. Route guidance still needs an outdoor test |
 | ⚠️ **Faketec / ProMicro + E22P-433M30S** (1 W) | Builds, untested on hardware |
-| ⛔ **ESP32 boards** | Not supported. See [CA2RXU's firmware](https://github.com/richonguzman/LoRa_APRS_iGate) |
+| 🧪 **LilyGO LoRa32 V2.1**, 433 MHz | b167 only, untested on hardware |
+| 🧪 **Heltec WiFi LoRa 32 V3 / V3.2**, 433 MHz | b167 only, untested on hardware |
+| 🧪 **LilyGO T-Beam V1.0 to V1.2**, 433 MHz with SX1278 | b167 only, untested on hardware |
+| ⛔ **868/915 MHz boards, T-Beam with SX1262, Supreme** | Not supported. See [CA2RXU's firmware](https://github.com/richonguzman/LoRa_APRS_iGate) |
 
 **What it does**
 
 - 🔁 **Digipeater, tracker or both**, with SmartBeaconing and walking, cycling and driving profiles.
+- 🌐 **iGate (ESP32, b167):** sends what it hears to APRS-IS and brings messages down for stations it heard recently.
+- 📶 **Wi-Fi setup (ESP32, b167):** a new node creates its own `Kacho-XXXX` network and shows the key on screen. Connect your phone and open `http://4.3.2.1`: no cable, no app.
 - ☀️ **Solar friendly:** it warns over the air, sleeps on low battery and wakes up when the panel recovers it.
 - 📍 **Never makes up a position.** With no GPS fix, the tracker sends none.
 - 🧭 **Route guidance (T-Echo):** follow a GPX or walk back the way you came.
@@ -402,6 +474,7 @@ Licencia **[GPL v3](LICENSE)**, **sin garantía de ningún tipo**. [Avisos de te
 | Faketec + HT-RA62 | 3.40 V | 3.71 V |
 | Faketec + E22P-433M30S | 3.50 V | 3.71 V |
 | T-Echo and T-Echo Plus | 3.20 V | 3.40 V |
+| ESP32 boards (b167) | 3.30 V | 3.60 V |
 
 **Remote control over the air**
 
@@ -419,9 +492,9 @@ Send the node a plain **APRS message** and it answers with another one. It is of
 > [!CAUTION]
 > **b164 only checks the sender's callsign, which anyone can fake.** Enable it only where you need it, and be careful when changing frequency or power remotely.
 
-**Coming next** (written and tested on a PC, not yet built or tested on hardware): signed commands with a key, risky changes that undo themselves after 10 minutes unless you confirm them, remote callsign change, timed sleep for storms, and a watchdog that restarts a hung node.
+**New in b167** (tested on a PC, not yet on hardware): signed commands with a key, risky changes that undo themselves after 10 minutes unless you confirm them, remote callsign change, timed sleep for storms, and a watchdog that restarts a hung node. A factory reset is no longer possible over the air.
 
-**Install**
+**Install (Faketec and T-Echo)**
 
 1. Double-tap reset. A USB drive appears. Copy its contents to your computer as a backup.
 2. Download the file for your board from the [flashing page](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/flasher.html) or [`firmware/release`](firmware/release). The SHA-256 table is [above](#-instalar).
@@ -429,7 +502,11 @@ Send the node a plain **APRS message** and it answers with another one. It is of
 4. Copy the `.uf2` to the drive. It restarts by itself.
 5. Open the [web configurator](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/) in desktop Chrome or Edge, press **EN** for English, connect, and set your callsign, coordinates and mode.
 
-There is also an [Android app](apk/APRS_LoRa_EA2OY_0.8.3-fase6.apk) (test build) that works over a USB-C to USB-C cable. This firmware has no Bluetooth.
+**Install (ESP32)**
+
+Open [Espressif's web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge, connect, press **Erase Flash** if the board had other firmware, set the address to **`0x0`**, pick your `.bin` from [`firmware/release`](firmware/release) and press **Program**. Fit the antenna first.
+
+There is also an [Android app](apk/APRS_LoRa_EA2OY_0.8.3-fase6.apk) (test build, still based on b164) that works over a USB-C to USB-C cable. This firmware has no Bluetooth.
 
 <details>
 <summary><b>Words you will see on the T-Echo screen</b></summary>
@@ -447,7 +524,7 @@ There is also an [Android app](apk/APRS_LoRa_EA2OY_0.8.3-fase6.apk) (test build)
 
 </details>
 
-**Known issues in b164:** GPS power saving on digipeaters does not save anything, the Faketec menu cannot delete a letter, and radio remote control only checks the callsign, which can be spoofed, so leave it off. Fixes are written but not yet built or tested on hardware, so they are not published.
+**Known issues in b164:** digipeating can corrupt accented characters and some Mic-E positions, battery voltage is wrong on Faketec boards without an INA219, GPS power saving on digipeaters does not save anything, the Faketec menu cannot delete a letter, and radio remote control only checks the callsign, which can be spoofed, so leave it off. All of this is fixed in b167, which still needs testing on hardware.
 
 **Licence:** [GPL v3](LICENSE), no warranty. Thanks to Ricardo Guzmán CA2RXU and Thomas Kolb cfr34k.
 

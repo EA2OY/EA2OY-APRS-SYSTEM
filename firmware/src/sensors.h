@@ -53,6 +53,15 @@ inline float sensorsChipTemp(const SensorReadings &r, float offsetC) {
 }
 
 // True when any external probe is present (BMP280 / AHT20).
+// Un sensor que se suelta o falla da NaN o disparates: ese dato deja de estar disponible, en vez
+// de salir al aire (como hace CA2RXU).
+inline void sensorsValida(SensorReadings &r) {
+  if (!(r.tempC >= -45.0f && r.tempC <= 85.0f)) r.tempOk = false;
+  if (!(r.hum >= 0.0f && r.hum <= 101.0f)) r.humOk = false;
+  if (!(r.pressHpa >= 300.0f && r.pressHpa <= 1100.0f)) r.pressOk = false;
+  r.wxOk = r.tempOk || r.pressOk || r.humOk;
+}
+
 inline bool sensorsHasExternal(const SensorReadings &r) { return r.wxOk; }
 
 // Detect one external sensor if none was found yet (retry helper: some modules

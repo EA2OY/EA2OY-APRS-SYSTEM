@@ -2,7 +2,7 @@
 # nrf52_uf2.py — post-build UF2 packaging (recipe N-06).
 # Converts the app HEX to Adafruit nRF52 UF2 (family 0xADA52840).
 # Bootloader limit: app must stay below 0xEA000 (~794 KB / ~3103 UF2 blocks).
-# It also guards the flash-log region (0xC8000..0xE7FFF): if the application
+# It also guards the flash-log region (0xC8000..0xE4FFF): if the application
 # ever grows into it the build fails instead of corrupting stored trips.
 
 import sys
@@ -21,9 +21,9 @@ BOOTLOADER_BASE = 0xEA000
 #   (0x082000) y esta misma guarda dijo que a la aplicacion le quedaban **1,4 KB** de margen:
 #   el menu y la pantalla de navegacion habrian acabado pisando los tracks del usuario. Con
 #   0x098000 quedan 89 KB de margen para la aplicacion, y encima NO se le quita sitio al
-#   registro de viaje (que sigue en 0x0C8000 con sus 32 paginas).
+#   registro de viaje (que sigue en 0x0C8000 con sus 29 paginas).
 #
-# ★ OJO, ESTA ZONA NO ES DEL REGISTRO DE VIAJE: el registro (0xC8000..0xE7FFF) es un ANILLO y
+# ★ OJO, ESTA ZONA NO ES DEL REGISTRO DE VIAJE: el registro (0xC8000..0xE4FFF) es un ANILLO y
 #   se mueve por todo su rango, por eso los tracks van ANTES y no dentro.
 FLASH_TRACKS_BASE = 0x098000
 # ★ 0x0C6000 y no 0x0C5000 (2026-09-22): la zona crecio UNA pagina de 4 KB. La cabecera de fecha
@@ -36,7 +36,7 @@ FLASH_TRACKS_END = 0x0C6000
 
 
 def board_has_flash_log(env):
-    """¿Esta placa usa la zona del registro de viaje (0xC8000..0xE7FFF)?
+    """¿Esta placa usa la zona del registro de viaje (0xC8000..0xE4FFF)?
 
     El registro de viaje es nuestro y vive en esa zona en TODAS las placas, pero
     se deja desactivable por si alguna trae el mapa de memoria distinto: en ese
@@ -129,12 +129,12 @@ def nrf52_hex_to_uf2(source, target, env):
                          % BOOTLOADER_BASE)
         env.Exit(1)
     if con_registro and con_tracks:
-        print("Flash map: app ends at 0x%X, tracks 0x%X..0x%X, trip log 0x%X..0xE7FFF "
+        print("Flash map: app ends at 0x%X, tracks 0x%X..0x%X, trip log 0x%X..0xE4FFF "
               "(headroom for the app: %.1f KB)"
               % (top, FLASH_TRACKS_BASE, FLASH_TRACKS_END - 1, FLASH_LOG_BASE,
                  (FLASH_TRACKS_BASE - top) / 1024.0))
     elif con_registro:
-        print("Flash map: app ends at 0x%X, trip log 0x%X..0xE7FFF (%.1f KB free)"
+        print("Flash map: app ends at 0x%X, trip log 0x%X..0xE4FFF (%.1f KB free)"
               % (top, FLASH_LOG_BASE, (FLASH_LOG_BASE - top) / 1024.0))
     else:
         print("Flash map: app ends at 0x%X, bootloader at 0x%X (%.1f KB free)"

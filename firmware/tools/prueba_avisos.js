@@ -47,11 +47,15 @@ const cuerpo = js.slice(abre + 1, cierra)
 const arranque = `
   const CAP = [];
   const $ = ()=> ({ style: {}, textContent: "", appendChild: ()=>{} });
-  const t = (k)=> k;
+  const t = (k)=> k, fields = {}, updateSymbolMini = ()=>{};   // sin campos: lo que se marca en rojo no se prueba aqui
   const document = { createElement: ()=>({ set textContent(v){ CAP.push(v); } }) };
 `;
-const updateNotes = new Function("collectConfig",
-  arranque + "\n" + cuerpo + "\nreturn CAP;");
+// El validador del indicativo tambien sale del fichero real, con su expresion.
+const valida = (js.match(/const CALL_RE\s*=.*\n/) || [""])[0]
+  + (js.match(/function callsignValido\(v\)\{[\s\S]*?\n\}/) || [""])[0];
+if (!/CALL_RE/.test(valida) || !/callsignValido/.test(valida)) { console.error("FALLO: no encuentro callsignValido() en index.html"); process.exit(1); }
+const updateNotes = new Function("collectConfig", "Wifi",
+  valida + "\n" + arranque + "\n" + cuerpo + "\nreturn CAP;");
 
 /* --- configuracion base: un nodo bien puesto (no debe avisar de nada) --- */
 const BIEN = {
@@ -63,11 +67,16 @@ const BIEN = {
   queriesEnabled: false, remoteEnabled: false,
 };
 const cfg = (extra) => Object.assign({}, BIEN, extra);
-const corre = (c) => updateNotes(() => c);
+const corre = (c) => updateNotes(() => c, { hay: !!c.porWifi });
 
 const CASOS = [
   ["nodo bien puesto (no debe avisar de nada)", cfg({}), []],
+  ["apagar la pagina desde la propia pagina", cfg({ webModo: 0, porWifi: true }), ["note_web_off"]],
+  ["WiFi puesta que no se va a usar", cfg({ webModo: 1, wifiSsid: "CASA" }), ["note_web_casa"]],
+  ["WiFi puesta y siempre en casa", cfg({ webModo: 2, wifiSsid: "CASA" }), []],
+  ["apagarla con el cable puesto", cfg({ webModo: 0 }), []],
   ["sin indicativo", cfg({ callsign: "" }), ["note_no_call"]],
+  ["indicativo mal escrito", cfg({ callsign: "EA2-ABC-7" }), ["note_bad_call"]],
   ["indicativo de fabrica", cfg({ callsign: "NOCALL-11" }), ["note_default_call"]],
   ["coordenadas a cero en repetidor", cfg({ latitude: 0 }), ["note_no_coords"]],
   ["coordenadas a cero pero con GPS puesto", cfg({ latitude: 0, gpsInDigi: true }), []],

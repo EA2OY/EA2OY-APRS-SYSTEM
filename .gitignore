@@ -30,3 +30,4 @@ PENDIENTE.md
 # Son un build LIMPIO: no llevan la configuracion de nadie dentro.
 !firmware/release/
 !firmware/release/*.uf2
+!firmware/release/*.bin

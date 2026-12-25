@@ -22,7 +22,9 @@
 //    0x0BC000  RANURA 4        20 KB
 //    0x0C1000  RANURA 5        20 KB
 //    0x0C6000  (8 KB sin usar)
-//    0x0C8000  registro de viaje 128 KB (32 paginas, SU anillo)  <-- SIGUE IGUAL
+//    0x0C8000  registro de viaje 116 KB (29 paginas, SU anillo: hasta 0xE4FFF)
+//    0x0E5000  control remoto: clave y contadores (2 paginas, remoto.cpp)
+//    0x0E7000  ultima posicion conocida (1 pagina, lastpos.cpp)
 //    0x0E8000  config (2 paginas)
 //    0x0ED000  sistema de ficheros interno (DENTRO del cargador: NO se puede mover)
 //    0x0F4000  cargador
@@ -39,7 +41,7 @@
 //    esta la config (0xE8000) y, pegado, el sistema de ficheros interno del core (0xED000),
 //    que vive DENTRO de la zona del cargador y no se puede mover. O sea que detras del registro
 //    no hay sitio. Y tampoco se puede meter nada DENTRO del registro: es un ANILLO que se mueve
-//    por todo su rango (0xC8000..0xE7FFF), asi que en un momento dado parece libre y no lo esta.
+//    por todo su rango (0xC8000..0xE4FFF), asi que en un momento dado parece libre y no lo esta.
 //
 //  ★ Y POR QUE EL PRINCIPIO DE LOS TRACKS ESTA DONDE ESTA: primero se probo pegarlos a la
 //    aplicacion (0x082000) y la guarda del generador de UF2 dijo que al margen de la app le

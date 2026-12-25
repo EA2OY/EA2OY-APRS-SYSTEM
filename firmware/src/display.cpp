@@ -19,23 +19,31 @@
 #include <SH1106Wire.h>
 #include <SSD1306Wire.h>
 #include <math.h>
-#include <nrf.h>
+#include "chip.h"
 #include <stdio.h>
 #include <string.h>
 
 #include "aprs.h"
+#include "bateria.h"
 #include "diag.h"     // diagTrazaArranque(): el saludo del arranque no se cuela en modo TNC
+#include "igate.h"
 #include "gps.h"
 #include "power.h"
 #include "radio.h"
 #include "store.h"
 #include "tnc.h"
 #include "tracker.h"
+#include "web_nodo.h"
 
 namespace {
 
+#ifdef PLACA_ESP32
+constexpr int kSda = PIN_OLED_SDA;
+constexpr int kScl = PIN_OLED_SCL;
+#else
 constexpr int kSda = 36;  // P1.04
 constexpr int kScl = 11;  // P0.11
+#endif
 constexpr uint8_t kAddrs[2] = {0x3C, 0x3D};
 constexpr int kI2cFreq = 400000;  // AHT20 max 400 kHz
 
@@ -53,7 +61,13 @@ constexpr uint32_t kPopupMs = 1500;
 constexpr uint32_t kTxBadgeMs = 3000;  // keep the TX badge on after a send
 constexpr uint32_t kSplashMs = 4000;
 constexpr uint8_t kRingSize = 5;
+constexpr uint8_t kSceneGps = 7;
+#ifdef CON_IGATE
+constexpr uint8_t kSceneWifi = 9;
+constexpr uint8_t kSceneCount = 10;   // las dos ultimas, iGate y WiFi
+#else
 constexpr uint8_t kSceneCount = 8;
+#endif
 constexpr int kPopupMaxLines = 3;    // popup box: wrapped, centred lines
 constexpr int kPopupMaxChars = 48;
 
@@ -131,6 +145,8 @@ enum {
   ACT_DFU,
   ACT_RESET,
   ACT_WIPE,
+  ACT_WIFI,
+  ACT_WIFI_CLAVE,
   ACT_TRACKER_BEACON,
   ACT_BAT,
   ACT_SET_COORDS,
@@ -170,8 +186,12 @@ const char *kModeOpts[] = {"Repetidor", "Rastreador", "Ambos", nullptr};
 const int kModeVals[] = {0, 1, 2};
 const char *kSmartOpts[] = {"Sin perfil", "A pie", "Bici", "Coche", nullptr};
 const int kSmartVals[] = {0, 1, 2, 3};
-const char *kDigiOpts[] = {"Apagado", "WIDE1-1", "WIDE1+WIDE2", nullptr};
-const int kDigiVals[] = {0, 1, 2};
+const char *kDigiOpts[] = {"Apagado", "WIDE1-1", "WIDE1+WIDE2", "Solo WIDE2", nullptr};
+const int kDigiVals[] = {0, 1, 2, 3};
+#ifdef CON_IGATE
+const char *kWebOpts[] = {"Apagado", "Si hace falta", "Siempre en casa", nullptr};
+const int kWebVals[] = {0, 1, 2};
+#endif
 // USB TNC bridge: the same three positions as cfg.tncProtocol (0/1/2 in config.h).
 const char *kTncOpts[] = {"Apagado", "TNC2 texto", "KISS", nullptr};
 const int kTncVals[] = {CFG_TNC_OFF, CFG_TNC_TNC2, CFG_TNC_KISS};
@@ -248,7 +268,7 @@ constexpr int kIconoOpciones = 4;
     {"Escuchar antes de hablar", MK_BOOL, "cadActive", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
 
     {"== REPETIDOR ==", MK_HEADER, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
-    {"Modo repetidor", MK_ENUM_CYCLE, "digiMode", 0, 2, 1, kDigiOpts, kDigiVals, nullptr, 0, kMAll},
+    {"Modo repetidor", MK_ENUM_CYCLE, "digiMode", 0, 3, 1, kDigiOpts, kDigiVals, nullptr, 0, kMAll},
     {"Lista negra", MK_STRING, "blacklist", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
     {"Silenciar (no emitir)", MK_BOOL, "txDisabled", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
 
@@ -274,6 +294,22 @@ constexpr int kIconoOpciones = 4;
     {"Bluetooth", MK_BOOL, "bleEnabled", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
     // Pairing PIN, 6 digits (that is what Bluetooth asks for when it exists).
     {"PIN Bluetooth", MK_STRING, "blePin", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+
+#ifdef CON_IGATE
+    // La WiFi y las claves se ponen con el configurador: aqui no hay teclado.
+    {"== IGATE (INTERNET) ==", MK_HEADER, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+    {"iGate", MK_BOOL, "igateOn", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+    {"Mensajes a la radio", MK_BOOL, "igMsgRf", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+    {"Balizas solo Internet", MK_BOOL, "igSoloInternet", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+    {"Repetir si no hay red", MK_BOOL, "igRespaldo", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+#endif
+
+#ifdef CON_IGATE
+    {"== WIFI ==", MK_HEADER, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
+    {"Red propia (configurar)", MK_ACTION, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, ACT_WIFI, kMAll},
+    {"Ver clave", MK_ACTION, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, ACT_WIFI_CLAVE, kMAll},
+    {"Configurar por WiFi", MK_ENUM_CYCLE, "webModo", 0, 2, 1, kWebOpts, kWebVals, nullptr, 0, kMAll},
+#endif
 
     {"== SENSORES ==", MK_HEADER, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
     {"Enviar tiempo (WX)", MK_BOOL, "wxSensorActive", 0, 0, 0, nullptr, nullptr, nullptr, 0, kMAll},
@@ -405,7 +441,7 @@ int gMenuTop = 0;
 int gMenuCatRow = 1;  // category row to restore when coming back from a submenu
 bool gEditing = false;
 int gEditPos = 0;
-char gEditBuf[40] = "";
+char gEditBuf[72] = "";   // el comentario y las listas llegan a 63
 int gConfirmAction = 0;
 uint32_t gConfirmUntil = 0;
 
@@ -420,7 +456,7 @@ bool addrIsSh1106(uint8_t addr) {
   Wire.beginTransmission(addr);
   Wire.write((uint8_t)0x00);
   Wire.endTransmission();
-  Wire.requestFrom((int)addr, (uint8_t)1);
+  Wire.requestFrom((int)addr, 1);
   if (!Wire.available()) return false;
   uint8_t r = Wire.read() & 0x0F;
   return (r == 0x08 || r == 0x00);
@@ -825,7 +861,7 @@ void headerBar(const String &text, int perfilIcono = -1) {
 // (headerBar tambien empieza en x=2) y con el sitio donde estaban los recuadros
 // viejos: asi el pie no se mueve de sitio, solo cambia de forma.
 constexpr int kPaginaY = 63;    // fila base del visor (la ultima de la pantalla)
-constexpr int kPaginaW = 7;     // largo de cada marca
+constexpr int kPaginaW = kSceneCount > 8 ? 5 : 7;   // largo de cada marca: no llega a la bateria
 constexpr int kPaginaGap = 2;   // aire entre marcas
 constexpr int kPaginaX0 = 2;    // alineado con la pastilla del titulo
 
@@ -928,12 +964,7 @@ constexpr int kBateraCuerpoY = 58; // fila de arriba del cuerpo de la barra (era
 void drawBatteryFooter() {
   float bv = sensorsBatteryVolt(gSensorCache);
   bool ok = bv > 0.0f;
-  int pct = 0;
-  if (ok) {
-    pct = (int)((bv - 3.0f) / 1.2f * 100.0f);
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-  }
+  const int pct = ok ? bateriaPorcentaje(bv, gCfg ? gCfg->sleepCutMv : 3200) : 0;
   char t[8];
   if (ok) {
     snprintf(t, sizeof(t), "%d%%", pct);
@@ -1110,13 +1141,7 @@ void drawSystemScene(const DigiConfig &cfg, const SensorReadings &r) {
   String ver = APP_VERSION_STR;
   if (ver.length() > 5) ver = ver.substring(0, 5);
   headerBar(String("SISTEMA v") + ver);
-  uint32_t rr = NRF_POWER->RESETREAS;
-  const char *why = "?";
-  if (rr & POWER_RESETREAS_OFF_Msk) why = "systemoff";
-  else if (rr & POWER_RESETREAS_LPCOMP_Msk) why = "lpcomp";
-  else if (rr & POWER_RESETREAS_DOG_Msk) why = "watchdog";
-  else if (rr & POWER_RESETREAS_RESETPIN_Msk) why = "pin";
-  else if (rr & POWER_RESETREAS_SREQ_Msk) why = "soft";
+  const char *why = motivoReinicio();
   drawLine(kRowsTop + kTextOff, String("UP ") + fmtUp());
   drawLine(kRowsTop + kRowH + kTextOff, String("Rearranque: ") + why);
   drawLine(kRowsTop + 2 * kRowH + kTextOff, String("Sleep ") + cfg.sleepCutMv + " Wake " + cfg.sleepWakeMv);
@@ -1194,6 +1219,22 @@ void drawTrackerScene(const DigiConfig &cfg) {
   }
 }
 
+#ifdef CON_IGATE
+void drawIgateScene() {
+  headerBar("IGATE");
+  char lin[4][40] = {};
+  igatePantalla(lin);
+  for (int i = 0; i < 4; i++) drawLine(kRowsTop + i * kRowH + kTextOff, lin[i]);
+}
+
+void drawWifiScene() {
+  headerBar("CONFIGURAR");
+  char lin[4][40] = {};
+  webPantalla(lin);
+  for (int i = 0; i < 4; i++) drawLine(kRowsTop + i * kRowH + kTextOff, lin[i]);
+}
+#endif
+
 void drawScene(const DigiConfig &cfg, uint32_t rx, uint32_t tx, uint32_t dg,
                const SensorReadings &r) {
   switch (gScene) {
@@ -1204,6 +1245,10 @@ void drawScene(const DigiConfig &cfg, uint32_t rx, uint32_t tx, uint32_t dg,
     case 4: drawSensorsScene(r); break;
     case 5: drawSystemScene(cfg, r); break;
     case 6: drawStationsScene(); break;
+#ifdef CON_IGATE
+    case 8: drawIgateScene(); break;
+    case kSceneWifi: drawWifiScene(); break;
+#endif
     default: drawTrackerScene(cfg); break;
   }
 }
@@ -1445,23 +1490,30 @@ void menuExecute(int action) {
       NVIC_SystemReset();
       break;
     case ACT_DFU:
+#ifdef PLACA_ESP32
+      displayPopup("Se graba por el cable");
+#else
       enterUf2Dfu();
+#endif
       break;
     case ACT_RESET: {
-      char keepCall[16], keepMgrs[64];
-      bool keepRemote = gCfg->remoteEnabled;
-      strncpy(keepCall, gCfg->callsign, sizeof(keepCall) - 1);
-      keepCall[sizeof(keepCall) - 1] = 0;
-      strncpy(keepMgrs, gCfg->managers, sizeof(keepMgrs) - 1);
-      keepMgrs[sizeof(keepMgrs) - 1] = 0;
-      *gCfg = DigiConfig();
-      strncpy(gCfg->callsign, keepCall, sizeof(gCfg->callsign) - 1);
-      strncpy(gCfg->managers, keepMgrs, sizeof(gCfg->managers) - 1);
-      gCfg->remoteEnabled = keepRemote;
+      configDeFabricaConAcceso(*gCfg);
       storeSave(*gCfg);
       displayPopup("Reset OK");
       break;
     }
+#ifdef CON_IGATE
+    case ACT_WIFI: {
+      const bool on = !webPropiaEncendida();
+      if (!webPropia(*gCfg, on)) displayPopup("Apagado en ajustes");
+      else if (!on) displayPopup("Red propia apagada");
+      break;
+    }
+    case ACT_WIFI_CLAVE:
+      displayPopup(gCfg->webClave[0] ? gCfg->webClave : "Aun no hay clave");
+      gPopupUntil = millis() + 15000;   // que de tiempo a copiarla
+      break;
+#endif
     case ACT_WIPE:
       storeWipe();
       *gCfg = DigiConfig();
@@ -1666,7 +1718,7 @@ void menuBeginEdit(const MenuItem &it) {
   gEditPos = (int)strlen(gEditBuf);
 }
 
-const char *kEditChars = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/#.,_:~";
+const char *kEditChars = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/#.,_:<~";
 
 void menuEditShort() {
   const MenuItem *itp = menuCurrent();
@@ -1848,7 +1900,18 @@ void drawMenu() {
         s += ":";
         s += editOptLabel(*it);
       } else {
-        s = String(it->label).substring(0, 6) + ":" + gEditBuf;
+        // Caben 14 letras detras del nombre: se ensena el trozo que ACABA en el cursor. Antes
+        // salia siempre el principio y un texto largo se editaba a ciegas.
+        String t = gEditBuf;
+        if (it->kind == MK_STRING || it->kind == MK_FLOAT) {
+          t = t.substring(0, gEditPos + 1);
+          if (gEditPos >= (int)t.length() || t[gEditPos] == ' ') {
+            t = t.substring(0, gEditPos);
+            t += "_";   // hueco: ahi va la letra siguiente
+          }
+          if (t.length() > 14) t = t.substring(t.length() - 14);
+        }
+        s = String(it->label).substring(0, 6) + ":" + t;
       }
     } else {
       // Traduccion de "fila visible" a indice del array del menu (las filas que
@@ -2010,6 +2073,17 @@ void displayNextScene(bool porToque) {
   gLastDrawMs = 0;
   gLastActivityMs = millis();
 }
+
+#ifdef CON_IGATE
+void displayMuestraWifi() {
+  if (!gOled) return;
+  if (gMenuOpen) menuClose();
+  displayWake();
+  gScene = kSceneWifi;
+  gLastSceneMs = millis();
+  gAutoAdvanceHoldUntil = millis() + 10u * 60000u;   // que de tiempo a copiar la clave
+}
+#endif
 
 void displayPopup(const char *text) {
   strncpy(gPopup, text, sizeof(gPopup) - 1);
@@ -2281,6 +2355,13 @@ void menuNavigate() {}
 
 // Blocking popup: shows the box (on a clean screen) for totalMs and returns.
 // Used right before going to sleep, so the countdown is actually seen.
+void displayMensaje(const char *de, const char *texto) {
+  char b[64];
+  snprintf(b, sizeof b, "MSG %s\n%.40s", de, texto);
+  displayPopup(b);
+}
+bool displayMensajeAbierto() { return false; }
+
 void displayPopupWait(const char *text, uint32_t totalMs) {
   if (!gOled) return;
   if (!gDisplayOn) displayWake();
@@ -2510,7 +2591,7 @@ void displayRefresh(const DigiConfig &cfg, uint32_t rxCount, uint32_t txCount,
   static bool sceneInit = false;
   if (!sceneInit) {
     sceneInit = true;
-    if (cfg.mode != 0) gScene = kSceneCount - 1;
+    if (cfg.mode != 0) gScene = kSceneGps;
   }
 
   // Boot splash takes over the panel for a few seconds (non-blocking)

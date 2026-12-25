@@ -245,7 +245,7 @@ int16_t tncSendHostFrame(const uint8_t *frame, size_t len) {
   }
   // Same transmitter, CAD and mute rules as the USB host path and the node's
   // own frames: a frame from the host is not a special case for the radio.
-  return aprsSendTextFrame(*gCfg, line, textLen);
+  return aprsSendTextFrame(*gCfg, line, textLen, false, true, true);
 }
 
 size_t tncBuildKissFrame(const char *frame, uint8_t *out, size_t outMax,

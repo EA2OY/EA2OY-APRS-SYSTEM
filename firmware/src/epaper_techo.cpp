@@ -70,6 +70,7 @@
 //
 // License: GPL-3.0
 
+#include "ax25.h"
 #include "display.h"
 
 #if !HAS_OLED
@@ -99,6 +100,7 @@
 #include "power.h"
 #include "radio.h"
 #include "aprs.h"
+#include "bateria.h"
 #include "cli.h"
 #include "diag.h"       // diagTrazaTaller() / diagTrazaArranque(): las trazas del USB
 #include "sensors.h"
@@ -2399,7 +2401,6 @@ void epdSonda(char *out, size_t n) {
   const uint32_t iSck = (uint32_t)NRF_SPIM2->PSEL.SCK;
   const uint32_t iMosi = (uint32_t)NRF_SPIM2->PSEL.MOSI;
   const uint32_t iFreq = (uint32_t)NRF_SPIM2->FREQUENCY;
-  const uint32_t iCfg = (uint32_t)NRF_SPIM2->CONFIG;
 
   epdSpiConfigura();
 
@@ -2420,10 +2421,7 @@ void epdSonda(char *out, size_t n) {
   NRF_SPIM2->ENABLE = 1;
 
   const uint32_t jEn = (uint32_t)NRF_SPIM2->ENABLE;
-  const uint32_t stall0 = (uint32_t)NRF_SPIM2->STALLSTAT;
   const uint32_t ram0 = (uint32_t)NRF_POWER->RAM[0].POWER;
-  const uint32_t ram1 = (uint32_t)NRF_POWER->RAM[1].POWER;
-  const uint32_t ram7 = (uint32_t)NRF_POWER->RAM[7].POWER;
 
   // â˜… Â¿RESPONDE EL PERIFERICO A SUS TAREAS? Prueba que no depende de EasyDMA ni de los
   //   pines: TASKS_SUSPEND tiene que producir EVENTS_STOPPED. Si esto no pasa, el
@@ -2676,8 +2674,8 @@ const char *kModeOpts[] = {"Repetidor","Rastreador","Ambos",nullptr};
 const int kModeVals[] = {0,1,2};
 const char *kSmartOpts[] = {"Sin perfil","A pie","Bici","Coche",nullptr};
 const int kSmartVals[] = {0,1,2,3};
-const char *kDigiOpts[] = {"Apagado","WIDE1-1","WIDE1+WIDE2",nullptr};
-const int kDigiVals[] = {0,1,2};
+const char *kDigiOpts[] = {"Apagado", "WIDE1-1", "WIDE1+WIDE2", "Solo WIDE2", nullptr};
+const int kDigiVals[] = {0, 1, 2, 3};
 const char *kTncOpts[] = {"Apagado","TNC2 texto","KISS",nullptr};
 const int kTncVals[] = {CFG_TNC_OFF, CFG_TNC_TNC2, CFG_TNC_KISS};
 const char *kFreqOpts[] = {"433.775","433.900","868.200",nullptr};
@@ -2701,22 +2699,23 @@ const char *kIconoNombre[kIconoOpciones] = {"Repetidor","Persona","Bici","Coche"
 
 const MenuItem kMenu[] = {
   {"Modo", MK_ENUM_CYCLE, "mode", 0,2,1, kModeOpts, kModeVals, nullptr, 0, kMAll},
-  {"GPS en repetidor", MK_BOOL, "gpsInDigi", 0,0,0, nullptr, nullptr, nullptr, 0, kMDigi},
+  {"GPS repetidor", MK_BOOL, "gpsInDigi", 0,0,0, nullptr, nullptr, nullptr, 0, kMDigi},
   {"Ahorro de GPS", MK_BOOL, "gpsEco", 0,0,0, nullptr, nullptr, nullptr, 0, kMDigi},
   {"Fijar coords", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_SET_COORDS, kMAll},
   {"Ver GPS", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_GPS_INFO, kMAll},
   {"Enviar baliza", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_BEACON, kMAll},
-  {"Baliza rastreador", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_TRACKER_BEACON, kMAll},
+  {"Baliza con GPS", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_TRACKER_BEACON, kMAll},
   {"Telemetria", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_TELEM, kMAll},
-  {"Baliza cada (min)", MK_INT, "beaconInterval", 15,240,5, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Posicion comprimida", MK_BOOL, "compressedPos", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Msg rapido", MK_STRING, "msgText", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Cada (min)", MK_INT, "beaconInterval", 15,240,5, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Comprimida", MK_BOOL, "compressedPos", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Texto rapido", MK_STRING, "msgText", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Enviar a ultimo", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_MSG_SEND, kMAll},
   {"Reintentos", MK_INT, "msgRetries", 0,5,1, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Tracker cada (seg)", MK_INT, "trackerIntervalSecs", 10,3600,10, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Cada (seg)", MK_INT, "trackerIntervalSecs", 10,3600,10, nullptr, nullptr, nullptr, 0, kMAll},
   {"Distancia (m)", MK_INT, "trackerMinDistanceM", 0,5000,50, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Tiempo min (seg)", MK_INT, "trackerMinSpacing", 10,120,5, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Minimo (seg)", MK_INT, "trackerMinSpacing", 10,120,5, nullptr, nullptr, nullptr, 0, kMAll},
   {"Perfil", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_PROFILES, kMAll},
-  {"Enviar altitud", MK_BOOL, "sendAltitude", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Altitud", MK_BOOL, "sendAltitude", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Dormir entre", MK_BOOL, "trackerSleep", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Frecuencia", MK_ENUM, "frequency", 0,0,0, kFreqOpts, kFreqVals, nullptr, 0, kMAll},
   {"SF", MK_INT, "spreadingFactor", 5,12,1, nullptr, nullptr, nullptr, 0, kMAll},
@@ -2724,8 +2723,8 @@ const MenuItem kMenu[] = {
   {"Ancho banda", MK_ENUM_F, "signalBandwidth", 0,0,0, kBwOpts, nullptr, kBwVals, 0, kMAll},
   {"Potencia", MK_INT, "power", 2,22,1, nullptr, nullptr, nullptr, 0, kMAll},
   {"CAD", MK_BOOL, "cadActive", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Modo digi", MK_ENUM_CYCLE, "digiMode", 0,2,1, kDigiOpts, kDigiVals, nullptr, 0, kMAll},
-  {"Blacklist", MK_STRING, "blacklist", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Modo digi", MK_ENUM_CYCLE, "digiMode", 0,3,1, kDigiOpts, kDigiVals, nullptr, 0, kMAll},
+  {"No repetir", MK_STRING, "blacklist", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Silenciar", MK_BOOL, "txDisabled", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Indicativo", MK_STRING, "callsign", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Tocall", MK_STRING, "tocall", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
@@ -2745,7 +2744,7 @@ const MenuItem kMenu[] = {
   // == Sensores ==
   {"Enviar WX", MK_BOOL, "wxSensorActive", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Enviar telem", MK_BOOL, "sendBatteryTelemetry", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Telem cada (min)", MK_INT, "telemetryIntervalMin", 0,720,15, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Telem (min)", MK_INT, "telemetryIntervalMin", 0,720,15, nullptr, nullptr, nullptr, 0, kMAll},
   // â˜… INTERVALO DE METEOROLOGIA (2026-09-15): ajuste NUEVO, justo debajo del de
   //   telemetria y con su mismo formato (MK_INT, 0..720, paso 15: 0 = no automatico,
   //   el resto 15..720 min, igual que la regla de config.cpp). El paquete WX iba fijo
@@ -2755,7 +2754,7 @@ const MenuItem kMenu[] = {
   {"Ajuste chip", MK_FLOAT, "chipTempOffset", -10,10,0, nullptr, nullptr, nullptr, 0, kMAll},
   // == Pantalla ==
   {"Auto-avance", MK_BOOL, "sceneAutoAdvance", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Apagar pantalla(s)", MK_INT, "screenTimeoutSecs", 0,3600,15, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Apagar (seg)", MK_INT, "screenTimeoutSecs", 0,3600,15, nullptr, nullptr, nullptr, 0, kMAll},
   {"Avisos", MK_BOOL, "popups", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   // == Energia ==
   {"Corte (mV)", MK_INT, "sleepCutMv", 2500,4200,50, nullptr, nullptr, nullptr, 0, kMAll},
@@ -2763,9 +2762,9 @@ const MenuItem kMenu[] = {
   {"Ver bateria", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_BAT, kMAll},
   {"Dormir", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_SLEEP, kMAll},
   // == Remoto ==
-  {"Control remoto", MK_BOOL, "remoteEnabled", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
+  {"Activado", MK_BOOL, "remoteEnabled", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
   {"Operadores", MK_STRING, "managers", 0,0,0, nullptr, nullptr, nullptr, 0, kMAll},
-  {"Silenciar/act", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_MUTE, kMAll},
+  {"Silenciar", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_MUTE, kMAll},
   // == Ajustes ==
   {"Reiniciar", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_REBOOT, kMAll},
   {"Valores fabrica", MK_ACTION, nullptr, 0,0,0, nullptr, nullptr, nullptr, ACT_RESET, kMAll},
@@ -2790,25 +2789,32 @@ const MenuItem kMenu[] = {
 };
 constexpr int kMenuCount = (int)(sizeof(kMenu)/sizeof(kMenu[0]));
 const char *kMenuSections[] = {
-  "Modo","GPS","Balizas","Mensajes","Tracker","Radio","Digi","APRS",
+  "Modo","GPS","Balizas","Mensajes","Rastreador","Radio","Repetidor","APRS",
   // â˜… "Tracks" VA LA ULTIMA A PROPOSITO (2026-09-22): asi solo hay que tocar DOS numeros
   //   (el "Salir" de en medio y el total) en vez de desplazar las 14 secciones de delante.
   //   Y es una seccion de las de verdad: sus filas se pintan con el mismo codigo que las
   //   demas, a la misma escala y con las mismas dos filas de navegacion.
-  "Bluetooth","Sensores","Pantalla","Energia","Remoto","Ajustes","Tracks", nullptr
+  "Bluetooth","Sensores","Pantalla","Energia","Remoto","Reinicio","Tracks", nullptr
 };
 // item index of the first item of each section
 // â˜… OJO (2026-09-15): estos dos arrays van por INDICE ABSOLUTO dentro de kMenu[], asi
 //   que al anadir "WX cada (min)" en Sensores (posicion 44) hay que desplazar +1 todas
 //   las secciones siguientes: Pantalla 46->47, Energia 49->50, Remoto 53->54, Ajustes 56->57.
-const int kMenuSectionFirst[] = {0,1,5,10,12,18,24,27,39,41,47,50,54,57,60};
+const int kMenuSectionFirst[] = {0,1,5,10,13,19,25,28,40,42,48,51,55,58,61};
 
 // --------------- menu state ---------------
 bool gMenuOn = false;
 bool gMenuEditing = false;
-int gMenuCat = -1;        // -1 = category list, else section index
+int gMenuCat = -1;        // -1 = menu principal, kCatAjustes = lista de secciones, 0.. = seccion
+constexpr int kCatAjustes = -2;
+int gFilaAjustes = 2;     // en que seccion estaba: al volver, el cursor se queda ahi
+bool gVolverAPrincipal = false;   // "Volver a casa" se abrio desde el menu principal
+// Lo que ha pasado con la ultima accion o el ultimo texto. Va en el sitio de la ayuda, abajo,
+// hasta el siguiente toque. Antes salia como aviso sobre la escena... que el menu tapaba:
+// "Enviar baliza" o "Ver bateria" no ensenaban NADA (2026-12-24).
+char gResMenu[40] = "";
 int gMenuIdx = 0;         // selected row
-char gEditBuf[32] = "";   // buffer while editing a value
+char gEditBuf[72] = "";   // buffer while editing a value
 int gEditPos = 0;
 int gMenuEditItemAbs = 0; // indice absoluto del item que se esta editando
 uint32_t gMenuLastActMs = 0;  // ultima interaccion con el menu (para el auto-cierre de 15 s)
@@ -2857,7 +2863,7 @@ uint32_t gConfirmUntil = 0;
 // Valor ACTUAL de la clave `it` como texto (para mostrar a la derecha del Ã­tem).
 // Para los enum se muestra la ETIQUETA (opts[i]) que coincide con el valor actual.
 const char *menuValorTexto(const MenuItem &it) {
-  static char buf[24];
+  static char buf[72];   // el comentario llega a 63
   if (!it.key) { buf[0]='\0'; return buf; }
   JsonDocument doc;
   configToJson(*gCfg, doc.to<JsonObject>());
@@ -2878,10 +2884,14 @@ const char *menuValorTexto(const MenuItem &it) {
     }
     // si no hay match exacto (p.ej. valor numerico que no esta en las opts), cae abajo
   }
-  if (v.is<bool>())      snprintf(buf,sizeof buf, "%s", v.as<bool>() ? "Si" : "No");
+  if (it.kind == MK_BOOL) snprintf(buf,sizeof buf, "%s", (v | 0) || (v | false) ? "SI" : "NO");
+  // is<float>() dice que si a los enteros: sin esto, "30" minutos salia "30.00".
+  else if (it.kind == MK_INT) snprintf(buf,sizeof buf, "%ld", v.as<long>());
+  else if (v.is<bool>()) snprintf(buf,sizeof buf, "%s", v.as<bool>() ? "SI" : "NO");
   else if (v.is<float>()||v.is<double>()) snprintf(buf,sizeof buf, "%.2f", v.as<float>());
   else if (v.is<int>())  snprintf(buf,sizeof buf, "%d", v.as<int>());
-  else { const char *s=v.as<const char*>(); return s?s:""; }
+  // Copiado: `doc` se destruye al salir y el puntero se quedaria apuntando a memoria libre.
+  else { const char *s=v.as<const char*>(); snprintf(buf,sizeof buf,"%s", s?s:""); }
   return buf;
 }
 
@@ -2995,7 +3005,7 @@ void iconoPerfilPon(int perfil, int idx) {
 //     numero suelto en OTRO sitio del fichero, lejos de la fila que quitas. No lo avisa nadie.
 //     Ahora lo vigila `tools/cuenta_items_menu.py`, que cuenta los items de `kMenu[]` y comprueba
 //     que ningun indice se salga.
-const int kMenuSectionEnd[] = {1,5,10,12,18,24,27,39,41,47,50,54,57,60,62,62};
+const int kMenuSectionEnd[] = {1,5,10,13,19,25,28,40,42,48,51,55,58,61,63,63};
 
 bool menuIsOpen() { return gMenuOn; }
 bool menuIsEditing() { return gMenuEditing; }
@@ -3035,7 +3045,9 @@ static bool avisoItemInerte(const char *key) {
   if (!strcmp(key, "popups")) return true;
   // "Bluetooth" y "PIN BT": el BLE esta FUERA DE COMPILACION (src/ble_kiss.cpp.off), asi que
   // los dos valores son inertes en las DOS placas, no solo en esta.
+#ifdef BLE_FUERA
   if (!strcmp(key, "bleEnabled") || !strcmp(key, "blePin")) return true;
+#endif
   return false;
 }
 
@@ -3101,7 +3113,7 @@ constexpr uint32_t kConfirmMs = 15000;
 static bool esAccionDestructiva(int act) {
   // â˜… ACT_TRK_NUEVO entra aqui porque BORRA el track en vivo (lo que el operador ha grabado
   //   andando). Es la misma razon que ACT_WIPE, en pequeno.
-  return act == ACT_REBOOT || act == ACT_RESET ||
+  return act == ACT_SHUTDOWN || act == ACT_REBOOT || act == ACT_RESET ||
          act == ACT_WIPE || act == ACT_DFU || act == ACT_TRK_NUEVO;
 }
 
@@ -3124,6 +3136,130 @@ static const char *tituloConfirmacion(int act) {
 // en aritmetica SIN SIGNO (como en la OLED), que es inmune al desbordamiento de millis().
 static bool confirmacionPendiente() {
   return gConfirmAction != 0 && (int32_t)(millis() - gConfirmUntil) < 0;
+}
+
+// ===========================================================================
+//  BUZON DE MENSAJES (2026-12-24). Un mensaje recibido salia 8 s como aviso y se perdia para
+//  siempre. Ahora se queda en pantalla hasta que se toca un boton (o 10 min), se guardan los
+//  seis ultimos hasta que se apague, y se puede contestar con el mensaje rapido.
+// ===========================================================================
+struct MsgRx { char de[12]; char texto[68]; uint32_t ms; bool leido; };
+constexpr int kMsgMax = 6;
+static MsgRx gMsg[kMsgMax];        // 0 = el mas nuevo
+static int gMsgN = 0;
+static bool gMsgOn = false;
+static int gMsgVer = 0;
+static bool gMsgContesta = false;  // preguntando si se manda la respuesta
+static uint32_t gMsgDesdeMs = 0;
+static char gMsgRes[20] = "";
+
+static const char *mensajeRapido() {
+  return (gCfg && gCfg->msgText[0]) ? gCfg->msgText : "Recibido, gracias";
+}
+static int mensajesSinLeer() {
+  int n = 0;
+  for (int i = 0; i < gMsgN; i++) if (!gMsg[i].leido) n++;
+  return n;
+}
+static void mensajesMuestra() {
+  gMsgOn = true;
+  gMsgVer = 0;
+  gMsgContesta = false;
+  gMsgRes[0] = '\0';
+  gMsgDesdeMs = millis();
+  gDirty = true;
+}
+static void mensajesAbre() { menuClose(); mensajesMuestra(); }
+bool displayMensajeAbierto() { return gMsgOn; }
+void displayMensaje(const char *de, const char *texto) {
+  for (int i = kMsgMax - 1; i > 0; i--) gMsg[i] = gMsg[i - 1];
+  snprintf(gMsg[0].de, sizeof gMsg[0].de, "%s", de);
+  snprintf(gMsg[0].texto, sizeof gMsg[0].texto, "%s", texto);
+  gMsg[0].ms = millis();
+  gMsg[0].leido = false;
+  if (gMsgN < kMsgMax) gMsgN++;
+  bool ocupada = gMenuOn || coordsPantallaActiva();
+#ifdef TRACKS_DISPONIBLE
+  ocupada = ocupada || pantallaTracksActiva();
+#endif
+  // Si se esta usando la pantalla no se la quita: queda en "Mensajes (1)".
+  if (ocupada) return;
+  // Contestando a uno llega otro: la respuesta sigue siendo para el que se estaba leyendo.
+  if (gMsgOn && gMsgContesta && gMsgVer < gMsgN - 1) { gMsgVer++; gDirty = true; return; }
+  mensajesMuestra();
+}
+static void mensajesToca() {
+  displayBacklightKick();
+  gMsgDesdeMs = millis();
+  gMsgRes[0] = '\0';
+  if (gMsgContesta) return;
+  if (gMsgN > 0) { gMsg[gMsgVer].leido = true; gMsgVer = (gMsgVer + 1) % gMsgN; }
+  gDirty = true;
+}
+static void mensajesLargo() {
+  displayBacklightKick();
+  if (gMsgN > 0) gMsg[gMsgVer].leido = true;
+  if (gMsgContesta) gMsgContesta = false; else gMsgOn = false;
+  gDirty = true;
+}
+static void mensajesCorto() {
+  displayBacklightKick();
+  gMsgDesdeMs = millis();
+  gDirty = true;
+  if (gMsgN == 0) { gMsgOn = false; return; }
+  gMsg[gMsgVer].leido = true;
+  if (!gMsgContesta) { gMsgContesta = true; gMsgRes[0] = '\0'; return; }
+  gMsgContesta = false;
+  const bool ok = gCfg && aprsSendMessage(*gCfg, gMsg[gMsgVer].de, mensajeRapido()) == RADIOLIB_ERR_NONE;
+  snprintf(gMsgRes, sizeof gMsgRes, "%s", ok ? "Enviado" : "No ha salido");
+}
+// Texto partido por palabras. Devuelve la fila siguiente.
+static int pintaPartido(int y, const char *s, int maxLineas) {
+  const int porLinea = 16;
+  while (*s && maxLineas-- > 0) {
+    int n = (int)strlen(s);
+    if (n > porLinea) {
+      n = porLinea;
+      while (n > 0 && s[n] != ' ') n--;
+      if (n == 0) n = porLinea;          // una palabra mas larga que la linea
+    }
+    char l[porLinea + 1];
+    snprintf(l, sizeof l, "%.*s", n, s);
+    drawText(5, y, l, 2);
+    y += 18;
+    s += n;
+    while (*s == ' ') s++;
+  }
+  return y;
+}
+static void mensajesPinta() {
+  clearBuf(true);
+  if (gMsgN == 0) {
+    drawTextCenter(12, "MENSAJES", 1);
+    drawTextCenter(80, "No hay mensajes", 2);
+    drawTextCenter(190, "Boton: salir", 1);
+    return;
+  }
+  const MsgRx &m = gMsg[gMsgVer];
+  char b[48];
+  if (gMsgContesta) {
+    snprintf(b, sizeof b, "CONTESTAR A %s", m.de);
+    drawTextCenter(12, b, 1);
+    pintaPartido(44, mensajeRapido(), 4);
+    drawTextCenter(140, "Boton: enviar", 2);
+    drawTextCenter(164, "Largo: no", 2);
+    return;
+  }
+  const uint32_t min = (millis() - m.ms) / 60000u;
+  if (min == 0) snprintf(b, sizeof b, "MENSAJE %d de %d - ahora mismo", gMsgVer + 1, gMsgN);
+  else snprintf(b, sizeof b, "MENSAJE %d de %d - hace %lu min", gMsgVer + 1, gMsgN, (unsigned long)min);
+  drawTextCenter(6, b, 1);
+  drawText(5, 22, m.de, 3);
+  hLine(5, EPD_W - 5, 48, 1);
+  pintaPartido(56, m.texto, 6);
+  if (gMsgRes[0]) drawTextCenter(168, gMsgRes, 1);
+  drawTextCenter(179, gMsgN > 1 ? "Tocar: otro   Boton: contestar" : "Boton: contestar", 1);
+  drawTextCenter(190, "Boton largo: cerrar", 1);
 }
 
 static void menuEjecutaAccion(int act) {
@@ -3155,14 +3291,21 @@ static void menuEjecutaAccion(int act) {
       if (tncKissActive() && !tncKissPaused()) { snprintf(gLinea1,sizeof gLinea1,"KISS activo"); }
       else {
         int16_t st = aprsSendManualBeacon(*gCfg);
-        snprintf(gLinea1,sizeof gLinea1, st==RADIOLIB_ERR_NONE ? "Baliza OK" : "Baliza ERR");
+        // Sin GPS fijado, la ultima posicion conocida: lo mismo que hace el doble toque.
+        const bool vieja = (st == -110) && trackerHasLastKnown();
+        if (vieja) st = trackerBeaconLastKnown(*gCfg);
+        snprintf(gLinea1,sizeof gLinea1, "%s",
+                 st==RADIOLIB_ERR_NONE ? (vieja ? "Enviada: antigua" : "Baliza enviada")
+                 : ax25SinIndicativo(gCfg->callsign) ? "Pon indicativo"
+                 : gCfg->txDisabled ? "Esta silenciado"
+                 : st == -110 ? "Sin posicion GPS" : "No ha salido");
       }
       break;
     case ACT_TRACKER_BEACON:
-      snprintf(gLinea1,sizeof gLinea1, trackerBeaconNow(*gCfg)==RADIOLIB_ERR_NONE ? "Trk beacon" : "Sin fix");
+      snprintf(gLinea1,sizeof gLinea1, trackerBeaconNow(*gCfg)==RADIOLIB_ERR_NONE ? "Baliza enviada" : "Sin posicion GPS");
       break;
     case ACT_TELEM:
-      snprintf(gLinea1,sizeof gLinea1, aprsSendTelemetry(*gCfg)==RADIOLIB_ERR_NONE ? "Telem OK" : "Telem ERR");
+      snprintf(gLinea1,sizeof gLinea1, aprsSendTelemetry(*gCfg)==RADIOLIB_ERR_NONE ? "Telem. enviada" : "No ha salido");
       break;
     case ACT_TELEM_META:
       snprintf(gLinea1,sizeof gLinea1, aprsSendTelemetryMeta(*gCfg)==RADIOLIB_ERR_NONE ? "Meta OK" : "Meta ERR");
@@ -3171,7 +3314,7 @@ static void menuEjecutaAccion(int act) {
       gCfg->txDisabled = !gCfg->txDisabled;
       storeSave(*gCfg);
       radioSetMuted(gCfg->txDisabled);
-      snprintf(gLinea1,sizeof gLinea1, gCfg->txDisabled ? "MUTE on" : "MUTE off");
+      snprintf(gLinea1,sizeof gLinea1, gCfg->txDisabled ? "Silenciado" : "Ya transmite");
       break;
     }
     case ACT_BAT: {
@@ -3187,7 +3330,7 @@ static void menuEjecutaAccion(int act) {
     case ACT_GPS_INFO: {
       const GpsData &g = gpsGet();
       if (g.fix) snprintf(gLinea1,sizeof gLinea1, "fix %u %.5f", (unsigned)g.sats, g.lat);
-      else snprintf(gLinea1,sizeof gLinea1, "GPS sin fix");
+      else snprintf(gLinea1,sizeof gLinea1, "Buscando: %u sat", (unsigned)g.satsInView);
       break;
     }
     case ACT_SET_COORDS:
@@ -3279,7 +3422,8 @@ static void menuEjecutaAccion(int act) {
     case ACT_DFU: break;
     case ACT_PROFILES:
       // Abre el editor de perfiles (estado dedicado del menu de la tinta).
-      gMenuPerfMode = 1; gMenuPerfIdx = 0; gMenuPerfField = 0;
+      gMenuPerfMode = 1; gMenuPerfField = 0;
+      gMenuPerfIdx = 2 + (gCfg->smartBeaconPreset > 3 ? 0 : gCfg->smartBeaconPreset);
       gMenuLastActMs = millis();
       gDirty = true;
       break;
@@ -3307,6 +3451,10 @@ static void menuEjecutaAccion(int act) {
       storeWipe(); *gCfg = DigiConfig(); storeSave(*gCfg); NVIC_SystemReset();
       break;
     default: break;
+  }
+  if (gMenuOn && gLinea1[0]) {      // el menu taparia el aviso: se ensena en su pie
+    snprintf(gResMenu, sizeof gResMenu, "%s", gLinea1);
+    gLinea1[0] = gLinea2[0] = '\0';
   }
   gLineaMs = millis();
   gDirty = true;
@@ -3342,7 +3490,52 @@ static void refrescaBufferNumerico(const MenuItem &it) {
   snprintf(gEditBuf, sizeof gEditBuf, "%s", menuValorTexto(it));
 }
 
-// Cambia el valor del item (ediciÃ³n live) y GUARDA.
+// ★ ESCRIBIR UN TEXTO (rehecho el 2026-12-24). Antes cada toque cambiaba la letra Y saltaba a
+//   la siguiente, asi que no habia forma de llegar a la que querias. Ahora:
+//     tactil = letra siguiente | boton 2 veces = letra anterior | boton = pasar a la siguiente
+//     posicion | boton largo = guardar. Y si se deja sin tocar, no se guarda nada.
+//   "~" quiere decir "el texto acaba aqui" (asi se acorta).
+static const char *ruedaDe(const char *key) {
+  if (key && !strcmp(key, "blePin")) return "0123456789~";
+  if (key && !strcmp(key, "callsign")) return "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~";
+  return " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/#.,_:?[>&~";
+}
+static int topeTexto(const char *key) {
+  if (!key) return 15;
+  if (!strcmp(key, "callsign")) return 9;
+  if (!strcmp(key, "blePin")) return 6;
+  if (!strcmp(key, "msgText")) return 47;
+  if (!strcmp(key, "path")) return 31;
+  if (!strcmp(key, "tocall")) return 9;
+  if (!strcmp(key, "symbol")) return 1;
+  return 63;
+}
+static void giraLetra(const MenuItem &it, int paso) {
+  const char *rueda = ruedaDe(it.key);
+  const int n = (int)strlen(rueda);
+  const int largo = (int)strlen(gEditBuf);
+  if (gEditPos > largo) gEditPos = largo;
+  int ci = (paso > 0) ? n - 1 : 0;          // hueco nuevo: se empieza por el principio
+  if (gEditPos < largo) {
+    const char *q = strchr(rueda, toupper((unsigned char)gEditBuf[gEditPos]));
+    if (q) ci = (int)(q - rueda);
+  } else {
+    gEditBuf[gEditPos + 1] = '\0';
+  }
+  gEditBuf[gEditPos] = rueda[(ci + paso + n) % n];
+  gDirty = true;
+}
+static bool guardaTexto(const MenuItem &it) {
+  char v[sizeof(gEditBuf)];
+  snprintf(v, sizeof v, "%s", gEditBuf);
+  if (char *fin = strchr(v, '~')) *fin = '\0';
+  for (int i = (int)strlen(v) - 1; i >= 0 && v[i] == ' '; i--) v[i] = '\0';
+  const bool ok = menuSave(it.key, v);
+  snprintf(gResMenu, sizeof gResMenu, "%s", ok ? "Guardado" : "NO VALE: no cambia");
+  return ok;
+}
+
+// Cambia el valor del item (edición live) y GUARDA.
 static void editaSiguiente(const MenuItem &it) {
   JsonDocument doc;
   configToJson(*gCfg, doc.to<JsonObject>());
@@ -3422,27 +3615,7 @@ static void editaSiguiente(const MenuItem &it) {
       menuSave(it.key, it.opts[ni]);
       break;
     }
-    case MK_STRING: {
-      // incrementar un carÃ¡cter: se guarda en gEditBuf (sin persistir hasta confirmar)
-      //
-      // â˜…â˜… COMPROBADO AL ARREGLAR G5 (2026-09-15): EL SIGNO MENOS YA ESTABA AQUI â˜…â˜…
-      //   '-' figura en la rueda desde el principio (entre el '9' y el '/'), asi que los
-      //   campos de TEXTO ya admitian negativos. Lo que NO admitia negativos era el editor
-      //   de NUMEROS: MK_FLOAT no usa esta rueda, usa el atajo de "sumar 0.1" (ver
-      //   editaSiguiente), y por eso "Latitud"/"Longitud"/"Corr sonda"/"Ajuste chip" se
-      //   quedaban clavados en positivo. El arreglo de G5 es, por tanto, en el formato y
-      //   en el rango de MK_FLOAT (y en el min/max de esos items en kMenu), NO aqui.
-      //   Se deja escrito para que nadie vuelva a "anadir el menos" a esta rueda: ya esta.
-      static const char kC[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-/#.,_:~";
-      String s = gEditBuf;
-      if ((int)s.length() <= gEditPos) s += ' ';
-      char c = s[gEditPos];
-      int ci = 0; for (; kC[ci] && kC[ci]!=c; ci++);
-      s[gEditPos] = kC[(ci+1) % (int)(sizeof(kC)-1)];
-      strncpy(gEditBuf, s.c_str(), sizeof(gEditBuf)-1); gEditBuf[sizeof(gEditBuf)-1]='\0';
-      gDirty = true;
-      break;
-    }
+    case MK_STRING: giraLetra(it, 1); break;
     case MK_HEADER: case MK_ACTION: break;
   }
   // â˜… (2026-09-15) Que el numero grande de la pantalla de edicion sea el que se acaba de
@@ -3534,24 +3707,16 @@ static void editaResta(const MenuItem &it) {
 //     secciones[mid..].  mid = n/2. Con n filas de secciones hay n+2 filas en total.
 //   SUBMENU (gMenuCat>=0): filas = [Volver atras] + [Salir] + items.
 static int menuMainSecCount() { int n=0; for(; kMenuSections[n]; n++) {} return n; }
-// â˜…â˜… MODELO DEL MENU PRINCIPAL, con TRES filas virtuales delante (2026-09-22) â˜…â˜…
-//   [0] Salir, [1] Dormir, [2] Apagar, secciones[0..mid-1], [kSalirMid] Salir, secciones[rest].
-//
-//   â˜… OJO AL TOCAR ESTO: `menuMainFilaSeccion()` traduce fila -> seccion, y su aritmetica
-//     depende de CUANTAS filas virtuales hay delante. Antes eran DOS (Salir y Dormir) y valia
-//     `(r < mid) ? (r-2) : (r-3)`. Al anadir "Apagar" pasan a ser TRES, asi que TODOS los
-//     desplazamientos suben uno: `mid`, el total, y los dos tramos de la traduccion. Si alguno
-//     se queda atras, el menu ensena la seccion equivocada o se salta una, y no avisa.
-//   El "Salir" de en medio sigue yendo a `mid`, para que la lista no quede larga sin salida.
-static int kSalirMid(int n)           { return 3 + n/2; }
-static int menuMainTotFilas(int n)    { return n + 4; }
-static bool menuMainFilaSalir(int r, int n) { return r==0 || r==kSalirMid(n); }
-static bool menuMainEsDormir(int r)          { return r==1; }
-static bool menuMainEsApagar(int r)          { return r==2; }
-static int  menuMainFilaSeccion(int r, int n) {
-  if (menuMainFilaSalir(r, n) || menuMainEsDormir(r) || menuMainEsApagar(r)) return -1;
-  int mid = kSalirMid(n);
-  return (r < mid) ? (r-3) : (r-4);
+// ★ EL MENU PRINCIPAL SON OCHO FILAS, LO DE CADA DIA (2026-12-24). Antes eran 19 seguidas, con
+//   los ajustes de taller al mismo nivel que "enviar baliza", y solo se puede bajar de una en
+//   una. Caben en una pantalla sin desplazar. Lo demas esta entero dentro de "Ajustes".
+enum { FP_SALIR = 0, FP_BALIZA, FP_MENSAJES, FP_PERFIL, FP_CASA, FP_DORMIR, FP_APAGAR, FP_AJUSTES,
+       FP_TOTAL };
+// Lista de secciones ("Ajustes"): 0 = Volver, 1 = Salir, 2.. = secciones.
+static void menuSubeNivel() {
+  if (gMenuCat >= 0) { gMenuCat = kCatAjustes; gMenuIdx = gFilaAjustes; }
+  else { gMenuCat = -1; gMenuIdx = FP_AJUSTES; }
+  gDirty = true;
 }
 
 // ===========================================================================
@@ -4356,8 +4521,10 @@ void menuNavigate() {
     return;
   }
 #endif
+  if (displayMensajeAbierto()) { mensajesToca(); return; }
   if (!gMenuOn) return;
   gMenuLastActMs = millis();
+  gResMenu[0] = '\0';
   gUltimoToqueMs = millis();   // sello de "aqui ha habido mano del operador"
   gUltimoToqueAgrupaMs = millis();   // el tactil SI agrupa: puede ir en rafaga (Butter)
   displayBacklightKick();
@@ -4416,13 +4583,11 @@ void menuNavigate() {
   if (gMenuEditing) {
     const MenuItem &it = kMenu[gMenuEditItemAbs];
     editaSiguiente(it);
-    if (it.kind == MK_STRING) { gEditPos++; if (gEditPos > 15) gEditPos = 0; }
     gDirty = true;
     return;
   }
   if (gMenuCat < 0) {
-    int n = menuMainSecCount();
-    gMenuIdx = (gMenuIdx + 1) % menuMainTotFilas(n);   // wrap
+    gMenuIdx = (gMenuIdx + 1) % (gMenuCat == -1 ? (int)FP_TOTAL : menuMainSecCount() + 2);
   } else {
     int a = kMenuSectionFirst[gMenuCat];
     int b = kMenuSectionEnd[gMenuCat];
@@ -4437,6 +4602,17 @@ void menuNavigate() {
   gDirty = true;
 }
 
+// Abre la lista de opciones de un ajuste con el cursor en la que esta puesta.
+static void abreOpciones(int abs) {
+  const MenuItem &it = kMenu[abs];
+  gMenuEnumAbs = abs;
+  gMenuEnumIdx = 2;
+  const char *cur = menuValorTexto(it);
+  for (int i = 0; it.opts && it.opts[i]; i++)
+    if (!strcmp(it.opts[i], cur)) gMenuEnumIdx = 2 + i;
+  gDirty = true;
+}
+
 void menuShort() {
 #ifdef TRACKS_DISPONIBLE
   // ★ Las pantallas de tracks se llevan el boton cuando estan abiertas (sustituyen al menu).
@@ -4446,8 +4622,10 @@ void menuShort() {
     return;
   }
 #endif
+  if (displayMensajeAbierto()) { mensajesCorto(); return; }
   if (!gMenuOn) return;
   gMenuLastActMs = millis();
+  gResMenu[0] = '\0';
   displayBacklightKick();
   // ---- SUBMENU DE OPCIONES (enum) ----
   if (gMenuEnumAbs >= 0 && gMenuEnumAbs < kMenuCount) {
@@ -4457,10 +4635,11 @@ void menuShort() {
     // guardar la opcion elegida (la fila 2+i)
     int optIdx = gMenuEnumIdx - 2;
     char buf[24];
-    if (it.optVals) snprintf(buf,sizeof buf,"%d", it.optVals[optIdx]);
+    if (it.kind == MK_PATH) snprintf(buf,sizeof buf,"%s", it.opts[optIdx]);
+    else if (it.optVals) snprintf(buf,sizeof buf,"%d", it.optVals[optIdx]);
     else if (it.optValsF) snprintf(buf,sizeof buf,"%.1f",(double)it.optValsF[optIdx]);
     else snprintf(buf,sizeof buf,"%d", optIdx);
-    menuSave(it.key, buf);
+    snprintf(gResMenu, sizeof gResMenu, "%s", menuSave(it.key, buf) ? "Guardado" : "NO VALE: no cambia");
     gMenuEnumAbs = -1;
     gDirty = true;
     return;
@@ -4499,43 +4678,53 @@ void menuShort() {
     // cada navegacion; para STRING el buffer se construye en memoria y aqui se escribe.
     if (gMenuEditItemAbs >= 0 && gMenuEditItemAbs < kMenuCount) {
       const MenuItem &it = kMenu[gMenuEditItemAbs];
-      if (it.kind == MK_STRING) {
-        char cleaned[sizeof(gEditBuf)];
-        int p = 0;
-        for (int i=0; gEditBuf[i] && gEditBuf[i]!='~' && i<(int)sizeof(cleaned)-1; i++)
-          cleaned[p++] = gEditBuf[i];
-        cleaned[p] = '\0';
-        menuSave(it.key, cleaned);
+      if (it.kind == MK_STRING) {      // corto = letra dada por buena, a la siguiente
+        const int largo = (int)strlen(gEditBuf);
+        if (gEditPos < largo && gEditBuf[gEditPos] != '~' && gEditPos + 1 < topeTexto(it.key))
+          gEditPos++;
+        gDirty = true;
+        return;
       }
     }
     gMenuEditing = false;
     gDirty = true;
     return;
   }
-  if (gMenuCat < 0) {
-    int n = menuMainSecCount();
-    if (menuMainFilaSalir(gMenuIdx, n)) { menuClose(); return; }
-    // Dormir (fila virtual del menu principal): pasa por el MISMO camino que las demas
-    // acciones, asi que tambien pide confirmacion (auditoria G2).
-    if (menuMainEsDormir(gMenuIdx)) { menuEjecutaAccion(ACT_SLEEP); return; }
-    if (menuMainEsApagar(gMenuIdx)) { menuEjecutaAccion(ACT_SHUTDOWN); return; }
-    int sec = menuMainFilaSeccion(gMenuIdx, n);
-    // â˜… SECCION "MODO" abre DIRECTAMENTE la lista de modos (2026-09-15): como esa seccion
-    //   solo tiene el Ã­tem "Modo", se salta un nivel y van los modos por linea, sin la
-    //   pantalla intermedia de "Modo -> Modo".
-    if (sec == 0) {
-      gMenuEnumAbs = 0;              // Ã­tem "Modo" (kMenu[0])
-      gMenuEnumIdx = 2;
-      gDirty = true; return;
+  if (gMenuCat == -1) {
+    switch (gMenuIdx) {
+      case FP_BALIZA:   menuEjecutaAccion(ACT_BEACON); return;
+      case FP_MENSAJES: mensajesAbre(); return;
+      case FP_PERFIL:   menuEjecutaAccion(ACT_PROFILES); return;
+      case FP_CASA:
+#ifdef TRACKS_DISPONIBLE
+        gSalidasLeidas = false;
+        gSalidasCuenta = 0;
+        gVolverAPrincipal = true;
+        pantallaTracksAbre(TRK_PANT_SALIDAS, 0);
+#endif
+        return;
+      case FP_DORMIR:   menuEjecutaAccion(ACT_SLEEP); return;
+      case FP_APAGAR:   menuEjecutaAccion(ACT_SHUTDOWN); return;
+      case FP_AJUSTES:  gMenuCat = kCatAjustes; gMenuIdx = gFilaAjustes; gDirty = true; return;
+      default:          menuClose(); return;
     }
-    gMenuCat = sec; gMenuIdx = 0; gDirty = true;
+  }
+  if (gMenuCat == kCatAjustes) {
+    if (gMenuIdx == 0) { menuSubeNivel(); return; }
+    if (gMenuIdx == 1) { menuClose(); return; }
+    gFilaAjustes = gMenuIdx;
+    const int sec = gMenuIdx - 2;
+    // La seccion "Modo" solo tiene ese ajuste: se abre directamente su lista.
+    if (sec == 0) abreOpciones(0);
+    else { gMenuCat = sec; gMenuIdx = 2; }     // en el primer ajuste, no en "Volver"
+    gDirty = true;
     return;
   }
   // submenu
   int a = kMenuSectionFirst[gMenuCat];
   int b = kMenuSectionEnd[gMenuCat];
   int idx = gMenuIdx;
-  if (idx == 0) { gMenuCat = -1; gMenuIdx = 0; gDirty = true; return; }      // Volver atras
+  if (idx == 0) { menuSubeNivel(); return; }
   if (idx == 1) { menuClose(); return; }                                     // Salir
   int iAbs = idx - 2;
   if (iAbs < (b - a)) {
@@ -4575,6 +4764,7 @@ void menuShort() {
     if (it.key && !strcmp(it.key, "tkCasa")) {
       gSalidasLeidas = false;      // que se rehaga la lista al entrar (el track va cambiando)
       gSalidasCuenta = 0;
+      gVolverAPrincipal = false;
       pantallaTracksAbre(TRK_PANT_SALIDAS, 0);   // fila 0 = "< Volver"
       return;
     }
@@ -4585,10 +4775,21 @@ void menuShort() {
 #endif
     gMenuEditItemAbs = a + iAbs;
     if (it.kind == MK_ACTION) { menuEjecutaAccion(it.action); }
-    else if (it.kind == MK_BOOL) { editaSiguiente(it); }
-    else if (it.kind == MK_ENUM_CYCLE || it.kind == MK_ENUM || it.kind == MK_ENUM_F) {
-      gMenuEnumAbs = a + iAbs;
-      gMenuEnumIdx = 2;
+    else if (it.kind == MK_BOOL) {
+      editaSiguiente(it);
+      snprintf(gResMenu, sizeof gResMenu, "%s: %s", it.label, menuValorTexto(it));
+    }
+    // La posicion fija no se toca aqui: iba a saltos de 0,1 grados (11 km) y redondeaba el
+    // resto, asi que un toque sin querer movia la estacion de sitio. Se ensena, y se pone con
+    // "Fijar coords" o desde el configurador.
+    else if (!strcmp(it.key, "latitude") || !strcmp(it.key, "longitude")) {
+      snprintf(gResMenu, sizeof gResMenu, "%s %.5f", it.key[1] == 'a' ? "Lat" : "Lon",
+               it.key[1] == 'a' ? gCfg->latitude : gCfg->longitude);
+      gDirty = true;
+    }
+    else if (it.kind == MK_ENUM_CYCLE || it.kind == MK_ENUM || it.kind == MK_ENUM_F ||
+             it.kind == MK_PATH) {
+      abreOpciones(a + iAbs);
       // DIAGNOSTICO (2026-09-15): ver en el USB que opciones tiene el submenu, porque se
       // reporto que en "Modo" solo sale un "Modo". Netif enhorabuena.
       // Va con el modo diagnostico (2026-09-16): es una traza de taller, no algo que tenga
@@ -4613,8 +4814,10 @@ void menuLong() {
     return;
   }
 #endif
+  if (displayMensajeAbierto()) { mensajesLargo(); return; }
   if (!gMenuOn) return;
   gMenuLastActMs = millis();
+  gResMenu[0] = '\0';
   displayBacklightKick();
   // ---- CONFIRMACION PENDIENTE: largo = cancelar (no se ejecuta nada) ----
   // Se mira ANTES que lo demas: la pulsacion larga en la pantalla de confirmacion es un
@@ -4625,12 +4828,17 @@ void menuLong() {
   // ---- EDITOR DE PERFILES: largo = volver un nivel ----
   if (gMenuPerfMode == 2) { gMenuPerfMode = 1; gDirty = true; return; }
   if (gMenuPerfMode == 1) { gMenuPerfMode = 0; gDirty = true; return; }
-  if (gMenuEditing) { gMenuEditing = false; gDirty = true; return; }
-  if (gMenuCat < 0) { menuClose(); }
-  else { gMenuCat = -1; gMenuIdx = 0; gDirty = true; }   // vuelve a categorias
+  if (gMenuEditing) {
+    if (gMenuEditItemAbs >= 0 && gMenuEditItemAbs < kMenuCount &&
+        kMenu[gMenuEditItemAbs].kind == MK_STRING)
+      guardaTexto(kMenu[gMenuEditItemAbs]);
+    gMenuEditing = false; gDirty = true; return;
+  }
+  if (gMenuCat == -1) menuClose();
+  else menuSubeNivel();
 }
 
-void menuOpen() { gMenuOn = true; gMenuCat = -1; gMenuIdx = 0; gMenuPerfMode = 0; gMenuLastActMs = millis(); displayBacklightKick(); gDirty = true; }
+void menuOpen() { gMenuOn = true; gMenuCat = -1; gMenuIdx = FP_BALIZA; gResMenu[0] = '\0'; gFilaAjustes = 2; gMenuPerfMode = 0; gMenuLastActMs = millis(); displayBacklightKick(); gDirty = true; }
 
 /**
  * Abre el menu DIRECTAMENTE en una seccion, con el cursor en su primera fila (2026-10-06).
@@ -4646,16 +4854,19 @@ void menuOpen() { gMenuOn = true; gMenuCat = -1; gMenuIdx = 0; gMenuPerfMode = 0
  */
 void menuOpenEnSeccion(int seccion) {
   menuOpen();
+  if (gVolverAPrincipal) { gVolverAPrincipal = false; gMenuIdx = FP_CASA; return; }
   const int n = menuMainSecCount();
   if (seccion < 0 || seccion >= n) return;      // seccion imposible: se queda en la lista
   gMenuCat = seccion;
-  gMenuIdx = 0;                                  // fila 0 = "< Volver" de la seccion
+  gFilaAjustes = seccion + 2;
+  gMenuIdx = 2;                                  // el primer ajuste de la seccion
   gDirty = true;
 }
 // Al cerrar se olvida cualquier confirmacion pendiente: si no, al volver a entrar en el
 // menu con la ventana de 3 s todavia viva, la primera pulsacion larga ejecutaria el
 // borrado sin preguntar (justo lo que este arreglo viene a impedir).
-void menuClose() { gMenuOn = false; gMenuEditing = false; gMenuIdx = 0; gMenuPerfMode = 0; gConfirmAction = 0; gConfirmUntil = 0; gDirty = true; }
+// La lista de opciones tambien se cierra: si no, al volver a abrir el menu salia ella.
+void menuClose() { gMenuOn = false; gMenuEnumAbs = -1; gMenuEditing = false; gMenuIdx = 0; gMenuPerfMode = 0; gConfirmAction = 0; gConfirmUntil = 0; gDirty = true; }
 // â˜…â˜… DOBLE TOQUE = RESTAR (2026-09-15) â˜…â˜…
 // Esta funcion es el UNICO camino por el que entra el DOBLE TOQUE fisico en el menu:
 // main.cpp (handleButton, rama BTN_DOUBLE) solo la llama `if (menuIsEditing())`, asi que
@@ -4679,8 +4890,13 @@ void menuEditCancel() {
       gDirty = true;
       return;
     }
+    if (it.kind == MK_STRING) {        // letra anterior
+      giraLetra(it, -1);
+      gMenuLastActMs = millis();
+      return;
+    }
   }
-  gMenuEditing = false;   // texto/path (y demas casos): sigue siendo CANCELAR la edicion
+  gMenuEditing = false;
   gDirty = true;
 }
 
@@ -4709,8 +4925,25 @@ void menuEditCancel() {
 // para que el gesto y la pantalla digan lo mismo en todo el menu.
 const char *kPerfName[4] = {"Fijo/Digi", "Peaton", "Bicicleta", "Coche"};
 
+// 30 s sin tocar nada (eran 15): cada paso cuesta 1,5 s de pantalla. Escribiendo un texto, 90.
+static bool menuCaducado() {
+  return gMenuOn && (uint32_t)(millis() - gMenuLastActMs) > (gMenuEditing ? 90000u : 30000u);
+}
+
+// Las dos lineas de abajo de todas las listas: que hace cada boton, o el resultado de lo ultimo.
+static void pieMenu() {
+  if (gResMenu[0]) {
+    relleno(0, 177, EPD_W, EPD_H - 177);
+    const int e = cabeTexto(gResMenu, 2) ? 2 : 1;
+    drawTextInv((EPD_W - textWidth(gResMenu, e)) / 2, e == 2 ? 182 : 185, gResMenu, e);
+    return;
+  }
+  drawTextCenter(179, "Tocar: bajar   Boton: entrar", 1);
+  drawTextCenter(190, "Boton largo: volver", 1);
+}
+
 void menuPinta() {
-  if (gMenuOn && (uint32_t)(millis() - gMenuLastActMs) > 15000) {
+  if (menuCaducado()) {
     menuClose();
     return;
   }
@@ -4755,9 +4988,11 @@ void menuPinta() {
       barraV(cx0, 58, 84, 2);
       barraV(cx1, 58, 84, 2);
       drawTextCenter(64, tit, 2);
-      drawTextCenter(120, "pulsa CORTO otra vez", 1);
-      drawTextCenter(134, "para confirmar", 1);
-      drawTextCenter(168, "fisico largo: cancelar", 1);
+      if (gConfirmAction == ACT_SHUTDOWN) drawTextCenter(98, "solo vuelve con RESET", 1);
+      if (gConfirmAction == ACT_WIPE) drawTextCenter(98, "se pierde TODO, tu indicativo tambien", 1);
+      if (gConfirmAction == ACT_RESET) drawTextCenter(98, "conserva tu indicativo", 1);
+      drawTextCenter(124, "Boton: SI", 2);
+      drawTextCenter(150, "Largo: NO", 2);
       return;
     }
   }
@@ -4778,23 +5013,32 @@ void menuPinta() {
       drawTextCenter(34, "se guarda, pero en esta", 1);
       drawTextCenter(46, "pantalla NO hace nada", 1);
     }
-    // el valor que se esta construyendo, en grande y centrado
-    int ww = textWidth(gEditBuf, 3);
-    if (ww > EPD_W - 16) ww = EPD_W - 16;
-    drawTextCenter(70, gEditBuf, 3);
-    int xx = (EPD_W - textWidth(gEditBuf, 3)) / 2; if (xx < 4) xx = 4;
-    int cxl = xx + gEditPos * textWidth("W", 3);
-    barraV(cxl, 96, 100, 6);              // subrayado del caracter que se edita
-    // â˜… PISTA DEL GESTO DE RESTAR (2026-09-15): el doble toque no tiene ninguna marca en
-    //   la pantalla, asi que se dice aqui. SOLO en los campos numericos, que son los
-    //   unicos en los que el doble toque resta: en el texto sigue siendo "cancelar la
-    //   edicion" (ver menuEditCancel) y ponerlo ahi seria mentir. Escala 1 y centrado:
-    //   "capacitivo suma, doble resta" son 29 caracteres = 174 px de los 200 del panel, y
-    //   cae en el hueco que hay entre el cursor (y=96..100) y el pie (y=150).
-    if (it.kind == MK_INT || it.kind == MK_FLOAT) {
-      drawTextCenter(126, "capacitivo suma, doble resta", 1);
+    if (it.kind == MK_STRING) {
+      // Ventana de 10 letras que sigue al cursor: a escala 3 no caben mas.
+      const int ini = gEditPos > 7 ? gEditPos - 7 : 0;
+      char v[11];
+      snprintf(v, sizeof v, "%s", ini <= (int)strlen(gEditBuf) ? gEditBuf + ini : "");
+      if (char *fin = strchr(v, '~')) {   // la letra no tiene dibujo de "~": un cuadro negro
+        *fin = '\0';
+        relleno(8 + (int)(fin - v) * 18, 66, 14, 21);
+      }
+      drawText(8, 66, v, 3);
+      const int cx = 8 + (gEditPos - ini) * 18;
+      barraH(cx, cx + 15, 92, 3);
+      char n[36];
+      snprintf(n, sizeof n, "letra %d de %d como mucho", gEditPos + 1, topeTexto(it.key));
+      drawTextCenter(104, n, 1);
+      if (gEditBuf[gEditPos] == '~') drawTextCenter(116, "cuadro negro = aqui acaba el texto", 1);
+      drawTextCenter(134, "Tocar: letra siguiente", 1);
+      drawTextCenter(148, "Boton 2 veces: letra anterior", 1);
+      drawTextCenter(162, "Boton: pasar a la otra letra", 1);
+      drawTextCenter(176, "Boton largo: GUARDAR", 1);
+      return;
     }
-    drawTextCenter(150, "fisico largo: volver", 1);
+    drawTextCenter(70, gEditBuf, cabeTexto(gEditBuf, 3) ? 3 : 2);
+    drawTextCenter(134, "Tocar: mas", 1);
+    drawTextCenter(148, "Boton 2 veces: menos", 1);
+    drawTextCenter(162, "Boton: listo", 1);
     return;
   }
 
@@ -4808,17 +5052,20 @@ void menuPinta() {
     int top = gMenuEnumIdx - (vis / 2); if (top < 0) top = 0;
     if (top > total - vis) top = (total - vis < 0) ? 0 : total - vis;
     int y = y0;
-    for (int r = top; r < total && y < 186; r++, y += rowH) {
+    for (int r = top; r < total && y < 170; r++, y += rowH) {
       if (r == gMenuEnumIdx) { barraH(6, EPD_W-6, y-1,1); barraH(6, EPD_W-6, y+rowH-2,1); barraV(6,y-1,y+rowH-2,1); barraV(EPD_W-6,y-1,y+rowH-2,1); }
       if (r == 0) { drawText(14, y, "< Volver", esc); continue; }
       if (r == 1) { drawText(14, y, "Salir", esc); continue; }
       const char *opt = it.opts ? it.opts[r - 2] : "";
+      const char *ver = (it.kind == MK_PATH && opt && !strcmp(opt, "0")) ? "Ninguno" : opt;
       const char *cur = menuValorTexto(it);
       bool activa = opt && !strcmp(opt, cur);
       char row[40];
-      snprintf(row, sizeof(row), "%s%s", opt ? opt : "", activa ? "   >" : "");
-      drawText(14, y, row, esc);
+      snprintf(row, sizeof(row), "%s%s", activa ? "> " : "", ver ? ver : "");
+      const bool cabe = cabeTexto(row, esc, EPD_W - 22);
+      drawText(14, cabe ? y : y + 4, row, cabe ? esc : 1);
     }
+    pieMenu();
     return;
   }
 
@@ -4833,7 +5080,7 @@ void menuPinta() {
     //   fila 6 = "Editar ajs.", y todo a `esc` (escala 2) como los otros submenus.
     drawTextCenter(12, "PERFILES", 1);   // el titulo sigue a escala 1, como los demas
     int y = y0;
-    for (int r = 0; r < kPerfFilas && y < 186; r++, y += rowH) {
+    for (int r = 0; r < kPerfFilas && y < 170; r++, y += rowH) {
       if (r == gMenuPerfIdx) { barraH(6, EPD_W-6, y-1,1); barraH(6, EPD_W-6, y+rowH-2,1); barraV(6,y-1,y+rowH-2,1); barraV(EPD_W-6,y-1,y+rowH-2,1); }
       if (r == 0) { drawText(14, y, "< Volver", esc); continue; }
       if (r == 1) { drawText(14, y, "Salir", esc); continue; }
@@ -4849,6 +5096,7 @@ void menuPinta() {
       // marcas y para dejar aire se usa la forma corta.
       drawText(14, y, "Editar ajs.", esc);
     }
+    pieMenu();
     return;
   }
   if (gMenuPerfMode == 2) {
@@ -4907,7 +5155,9 @@ void menuPinta() {
       // nunca se pierde texto por el borde del panel (ver `parteEnEscalas`).
       drawText(14, y, row, 2);
     }
-    drawText(14, y, "< Volver", 2);
+    drawTextCenter(150, "Tocar: cambiar el valor", 1);
+    drawTextCenter(164, "Boton: pasar al siguiente", 1);
+    drawTextCenter(178, "Boton largo: volver", 1);
     return;
   }
 
@@ -4915,22 +5165,27 @@ void menuPinta() {
 
   // scroll: calcular la fila superior para que la seleccion sea visible (8 filas caen)
   const int visibles = 8;
+  pieMenu();
   if (gMenuCat < 0) {
-    drawTextCenter(12, "MENU", 1);
-    int n = menuMainSecCount();
-    int total = menuMainTotFilas(n);
+    const bool ajustes = (gMenuCat == kCatAjustes);
+    drawTextCenter(12, ajustes ? "AJUSTES" : "MENU", 1);
+    const int total = ajustes ? menuMainSecCount() + 2 : (int)FP_TOTAL;
     int top = gMenuIdx - (visibles / 2); if (top < 0) top = 0;
     if (top > total - visibles) top = (total - visibles < 0) ? 0 : total - visibles;
     y = y0;
-    for (int r = top; r < total && y < 186; r++, y += rowH) {
+    for (int r = top; r < total && y < 170; r++, y += rowH) {
       if (r == gMenuIdx) { barraH(6, EPD_W - 6, y - 1, 1); barraH(6, EPD_W - 6, y + rowH - 2, 1); barraV(6, y - 1, y + rowH - 2, 1); barraV(EPD_W - 6, y - 1, y + rowH - 2, 1); }
-      if (menuMainFilaSalir(r, n)) drawText(14, y, "Salir", esc);
-      else if (menuMainEsDormir(r)) drawText(14, y, "Dormir", esc);
-      else if (menuMainEsApagar(r)) drawText(14, y, "Apagar", esc);
-      else {
-        int sec = menuMainFilaSeccion(r, n);
-        if (sec >= 0) drawText(14, y, kMenuSections[sec], esc);
+      if (ajustes) {
+        drawText(14, y, r == 0 ? "< Volver" : r == 1 ? "Salir" : kMenuSections[r - 2], esc);
+        continue;
       }
+      static const char *const kFilas[FP_TOTAL] = {"Salir", "Enviar baliza", "Mensajes", "Perfil",
+                                                   "Volver a casa", "Dormir", "Apagar", "Ajustes"};
+      char f[24];
+      const int nuevos = mensajesSinLeer();
+      if (r == FP_MENSAJES && nuevos > 0) snprintf(f, sizeof f, "Mensajes (%d)", nuevos);
+      else snprintf(f, sizeof f, "%s", kFilas[r]);
+      drawText(14, y, f, esc);
     }
   } else {
     int a = kMenuSectionFirst[gMenuCat];
@@ -4941,7 +5196,7 @@ void menuPinta() {
     //   significa el " *" que llevan esas etiquetas. La explicacion larga sale al ENTRAR
     //   en el item (ver la pantalla de edicion).
     if (seccionTieneInerte(gMenuCat)) {
-      drawTextCenter(24, " * se guarda, no hace nada aqui", 1);
+      drawTextCenter(21, " * se guarda, no hace nada aqui", 1);
     }
     // filas: 0=Volver, 1=Salir, 2+i=item
     int itemCount = b - a;
@@ -4949,7 +5204,7 @@ void menuPinta() {
     int top = gMenuIdx - (visibles / 2); if (top < 0) top = 0;
     if (top > total - visibles) top = (total - visibles < 0) ? 0 : total - visibles;
     y = y0;
-    for (int r = top; r < total && y < 186; r++, y += rowH) {
+    for (int r = top; r < total && y < 170; r++, y += rowH) {
       if (r == gMenuIdx) { barraH(6, EPD_W - 6, y - 1, 1); barraH(6, EPD_W - 6, y + rowH - 2, 1); barraV(6, y - 1, y + rowH - 2, 1); barraV(EPD_W - 6, y - 1, y + rowH - 2, 1); }
       if (r == 0) { drawText(14, y, "< Volver", esc); continue; }
       if (r == 1) { drawText(14, y, "Salir", esc); continue; }
@@ -5003,7 +5258,17 @@ void menuPinta() {
           snprintf(conAviso, sizeof conAviso, "%s%s", it.label, etiquetaInerte(it.key));
           drawText(14, y, conAviso, esc);
         } else {
-          drawText(14, y, it.label, esc);
+          const bool cabe = cabeTexto(it.label, esc, EPD_W - 16);
+          drawText(14, cabe ? y : y + 4, it.label, cabe ? esc : 1);
+        }
+        // Los de si o no llevan su casilla: rellena = si. Antes no se sabia como estaban.
+        if (it.kind == MK_BOOL) {
+          const int x0 = EPD_W - 20, y0c = y + 2, lado = 11;
+          if (!strcmp(menuValorTexto(it), "SI")) relleno(x0, y0c, lado, lado);
+          else {
+            barraH(x0, x0 + lado - 1, y0c, 1); barraH(x0, x0 + lado - 1, y0c + lado - 1, 1);
+            barraV(x0, y0c, y0c + lado - 1, 1); barraV(x0 + lado - 1, y0c, y0c + lado - 1, 1);
+          }
         }
       }
     }
@@ -5279,14 +5544,11 @@ void rectVacio(int x0, int y0, int x1, int y1) {
 }
 
 // Porcentaje de bateria para la barrita (0..100; 0 si no hay lectura creible).
-// Misma regla que la OLED (display.cpp, drawBatteryFooter): 3,0..4,2 V -> 0..100 %.
+// Misma regla que la OLED (display.cpp, drawBatteryFooter): bateriaPorcentaje(), en bateria.h.
 int bateriaPct() {
   const float bv = sensorsBatteryVolt(gSens);
   if (bv <= 0.0f) return 0;
-  int p = (int)((bv - 3.0f) / 1.2f * 100.0f);
-  if (p < 0) p = 0;
-  if (p > 100) p = 100;
-  return p;
+  return bateriaPorcentaje(bv, gCfg ? gCfg->sleepCutMv : 3200);
 }
 
 // ---------------------------------------------------------------------------
@@ -5688,6 +5950,18 @@ void pintaEstado() {
   }
 
   int y = 32;
+
+  // Recien estrenado: en vez de contadores a cero, lo unico que importa y como se arregla.
+  if (gCfg && ax25SinIndicativo(gCfg->callsign)) {
+    drawTextCenter(38, "SIN INDICATIVO", 2);
+    drawTextCenter(58, "no transmite", 2);
+    drawTextCenter(88, "Ponlo desde el movil o la web", 1);
+    drawTextCenter(100, "con el cable, o aqui:", 1);
+    drawTextCenter(116, "Boton largo", 2);
+    drawTextCenter(134, "Ajustes > APRS", 2);
+    drawTextCenter(152, "> Indicativo", 2);
+    return;
+  }
 
   const GpsData &g = gpsGet();
   char b[40];
@@ -6132,6 +6406,11 @@ void dibujaEscena() {
     // abierto, se CONTINUA abajo y se dibuja la escena del carrusel, en vez de devolver.
     if (menuIsOpen()) { gDirty = true; return; }
   }
+  if (displayMensajeAbierto()) {
+    if (millis() - gMsgDesdeMs < 600000u) { mensajesPinta(); gDirty = true; return; }
+    gMsgOn = false;      // 10 min sin nadie: vuelve el carrusel y queda como no leido
+    gMsgContesta = false;
+  }
   // â˜…â˜… LA ESCENA SE PINTA SIEMPRE; EL AVISO VA ENCIMA (2026-09-15) â˜…â˜…
   //   Antes esto era un "if (aviso) ... else { escena }": con un aviso en pantalla la escena
   //   NO se dibujaba, asi que el primer refresco dejaba el panel con el aviso solo y hacia
@@ -6519,7 +6798,11 @@ void displayRefresh(const DigiConfig &cfg, uint32_t rxCount, uint32_t txCount,
   const bool toqueReciente =
       (ultimoToque != 0) && ((uint32_t)(ahora - ultimoToque) < kAplazoTrasToqueMs);
 
-  if (!gDirty && !cambioElContenido && !tocaPorTiempo) return;
+  // Con el menu o un mensaje delante no se ve nada de la escena: que entre un paquete o cambie
+  // un satelite no es motivo para repintar (y tener el panel ocupado) mientras alguien lo usa.
+  const bool tapada = menuIsOpen() || displayMensajeAbierto();
+  if (menuCaducado()) gDirty = true;      // se cierra al pintar
+  if (!gDirty && !(cambioElContenido && !tapada) && !tocaPorTiempo) return;
   if (toqueReciente && !gMenuEditing && gDirty) return;   // espera a que dejes de tocar
 
   gUltimoPintado = ahora;

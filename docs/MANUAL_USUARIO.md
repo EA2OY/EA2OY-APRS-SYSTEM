@@ -2,7 +2,7 @@
 title: "Manual de uso"
 subtitle: "Nodo APRS-LoRa para 433 MHz · Kacho System"
 author: "EA2OY"
-date: "Edición de septiembre de 2026 · revisión 2"
+date: "Edición de diciembre de 2026 · versión b167"
 lang: es
 toc: true
 toc-depth: 2
@@ -16,12 +16,15 @@ Es un **nodo de radioaficionado** para la banda de **433 MHz** que habla **APRS*
 tramas que oye para que lleguen más lejos, y por otro **publica dónde está** con ayuda
 del GPS. Todo lo que hace lo hace por radio; no necesita internet ni teléfono.
 
-Funciona en cuatro combinaciones de placa y radio:
+Funciona en estas combinaciones de placa y radio:
 
 - **Faketec / ProMicro con nRF52840** y radio **Heltec HT-RA62**.
 - La misma placa con radio **Ebyte E22P-433M30S** (que lleva amplificador propio).
 - **LilyGO T-Echo**.
 - **LilyGO T-Echo Plus**.
+
+Y, desde la b167, **sin probar todavía en un aparato**: **LilyGO LoRa32 V2.1**, **Heltec WiFi
+LoRa 32 V3 y V3.2** y **LilyGO T-Beam** (V1.0 a V1.2), todas en su versión de 433 MHz.
 
 Todas llevan **el mismo firmware por dentro** y hacen lo mismo, pero **no son iguales**:
 unas llevan pantalla OLED y otras de tinta electrónica (y se manejan de forma distinta),
@@ -30,10 +33,9 @@ una, en el capítulo **«Las placas: qué lleva cada una»**.
 
 ## Qué NO es
 
-- **No es un iGate.** Un iGate es lo que conecta la radio con internet, y eso exige
-  wifi o cable de red. Este aparato no tiene ninguna de las dos cosas: **solo habla por
-  radio**. Para llegar a internet necesita que **otro** equipo lo oiga, y ese otro
-  equipo (el iGate) es el que lo sube a la red.
+- **La Faketec y los T-Echo no son un iGate.** Un iGate es lo que conecta la radio con internet,
+  y ellos **solo hablan por radio**: necesitan que **otro** equipo los oiga y los suba a la red.
+  Las placas con ESP32 sí llevan WiFi y pueden hacer de iGate: capítulo **«El iGate»**.
 - **No es un teléfono ni un walkie.** No sirve para hablar; sirve para mandar datos y
   mensajes cortos de APRS.
 - **No cifra nada.** El APRS es un servicio abierto de radioaficionado: lo que emite se
@@ -72,6 +74,26 @@ fácil; en el monte, depende de la altura y de la antena.
 | **Motor de vibración** | No | No | No | **Sí** |
 | **Acelerómetro (IMU)** | No | No | No | La placa lo lleva, **el firmware no lo usa** |
 | **Botones** | Uno | Uno | Táctil + físico | Táctil + físico |
+
+## Las tres placas con ESP32 (sin probar)
+
+> El programa compila y pasa las pruebas del ordenador, pero **nadie lo ha grabado aún en una de
+> estas placas**. No la dejes en un sitio al que cueste subir.
+
+| | LoRa32 V2.1 | Heltec V3 / V3.2 | T-Beam V1.0 a V1.2 |
+|---|---|---|---|
+| **Radio** | SX1278, hasta 20 dBm | SX1262, hasta 22 dBm | SX1278, hasta 20 dBm |
+| **Pantalla** | OLED | OLED | OLED (si la lleva) |
+| **GPS** | El que le pongas | El que le pongas | De serie |
+| **Botón** | No trae: uno entre IO15 y masa | PRG | El del centro |
+
+- **Pueden hacer de iGate** por su WiFi (capítulo «El iGate») y **se configuran desde el móvil, sin
+  cable** (capítulo «Configurar por WiFi»). El Bluetooth de la placa no se usa.
+- **No valen** para las versiones de 868/915 MHz ni para el T-Beam con radio SX1262 o Supreme.
+- La pantalla y el menú son los de la Faketec. Se apagan a **3300 mV** y vuelven a **3600 mV**; dormidas,
+  miran la batería cada 15 minutos.
+- **Para grabarlas** se usa el archivo `.bin` de tu placa: está paso a paso en el capítulo de
+  actualización del firmware. **Conecta siempre la antena antes de encender.**
 
 ## Qué hace el firmware con cada cosa
 
@@ -152,6 +174,49 @@ visor.
 
 El configurador web solo funciona en **Chrome o Edge** (Firefox y Safari no tienen la
 función que hace falta para hablar por USB). No hay que instalar nada más.
+
+---
+
+# El iGate (solo placas con ESP32)
+
+> Probado en el ordenador contra un servidor simulado. **Falta probarlo en una placa.**
+
+Con el iGate encendido, el nodo se conecta a tu WiFi y une la radio con APRS-IS:
+
+- **Sube** a Internet lo que oye por radio, y también su propia baliza.
+- **Baja** a la radio los mensajes que alguien escribe desde Internet a una estación que tu nodo ha
+  oído en la última hora.
+- Sigue siendo **repetidor** si lo tienes así puesto.
+
+## Ponerlo en marcha
+
+En el configurador, sección **«iGate (Internet por WiFi)»** (solo aparece con estas placas):
+
+1. **Nombre y clave de tu WiFi.** Tiene que ser de **2,4 GHz**.
+2. **Passcode de APRS-IS** de tu indicativo.
+3. Marca **«Hacer de iGate»** y pulsa **Guardar en el nodo**. No hace falta reiniciar.
+
+En la pantalla sale la hoja **IGATE**, y en la pestaña de estado una línea con lo mismo. Si algo
+falta o falla, ahí lo dice: «clave de la WiFi mala», «el passcode no es de ese indicativo»… Por
+consola: `igate`.
+
+Para que en los mapas se vea que es un iGate LoRa, ponle el símbolo `&` con la tabla `L`.
+
+## Lo que conviene saber
+
+- **La clave de la WiFi y el passcode no se vuelven a enseñar.** La casilla sale vacía y pone
+  «puesta»; dejarla vacía no la borra. Si cambias el nombre de la red hay que escribir su clave. No
+  viajan en el JSON exportado ni se pueden cambiar por radio.
+- **Es para un nodo enchufado**: la WiFi gasta mucho más que la radio, y el nodo no duerme entre
+  balizas.
+- **Si se cae Internet**, lo intenta otra vez él solo. A los dos minutos empieza a repetir los
+  `WIDE1-1`, por si otro iGate los oye, y lo deja al volver la red. Se puede apagar.
+- **Los mensajes a la radio van contados**, para no ocupar el canal: si llegan muchos, los que no
+  caben en dos minutos se tiran.
+- **Con el nodo en silencio** no se emite nada, pero sigue subiendo lo que oye.
+- **Si te escriben al nodo por Internet, contesta por Internet**; si es por radio, por radio.
+- **No sube** lo que lleva `NOGATE` o `RFONLY` en la ruta, ni lo que esté en tu lista negra.
+- Los **objetos** (repetidores, avisos) no bajan a la radio salvo que lo actives y pongas un filtro.
 
 ---
 
@@ -318,7 +383,7 @@ velocidad, sino el tiempo fijo de la baliza.
 
 ## Cómo se cambian
 
-En el **T-Echo y T-Echo Plus**, desde el menú: **Tracker → Perfil**. Se abre una lista
+En el **T-Echo y T-Echo Plus**, desde el menú: **Perfil**. Se abre una lista
 con los cuatro perfiles (el activo va marcado), y debajo una fila, **Editar ajustes**,
 para cambiar los ajustes del perfil que tengas puesto: el **número del indicativo
 (SSID)**, el **tiempo lento** (en segundos), el **tiempo rápido** (en segundos), los
@@ -348,7 +413,7 @@ cambia el número del indicativo: también cambia el dibujo** con el que aparece
 
 El icono de cada perfil **se puede cambiar** desde los dos menús:
 
-- En el **T-Echo y T-Echo Plus**: **Tracker → Perfil → Editar ajustes → Icono**, que va
+- En el **T-Echo y T-Echo Plus**: **Perfil → Editar ajustes → Icono**, que va
   recorriendo los cuatro.
 - En la **Faketec**: **Rastreador → Icono del perfil**. Cada pulsación pasa al siguiente
   icono del perfil que tengas activo, y te lo dice en pantalla.
@@ -450,7 +515,7 @@ móviles) y **un botón físico** al lado.
 | Botón y gesto | Fuera del menú | Dentro del menú |
 |---|---|---|
 | **Táctil** (un toque) | Pasa a la escena siguiente y enciende la luz | **Mueve el cursor** (y cambia el valor, si estás editando) |
-| **Físico, toque corto** | Pasa a la escena siguiente | **Entra y confirma** (y en un texto, pasa a la letra siguiente) |
+| **Físico, toque corto** | Pasa a la escena siguiente | **Entra y confirma** (y en un texto, pasa a la posición siguiente) |
 | **Físico, toque largo** | **Abre el menú** | **Vuelve atrás** (y guarda lo que estabas escribiendo) |
 | **Físico, dos toques seguidos** | **Manda una baliza de posición a mano** | No manda nada (ver el aviso de abajo) |
 
@@ -462,9 +527,10 @@ y para despertar el aparato cuando está dormido (ver el capítulo de autonomía
 
 ## Dentro del menú, cuidado con no confundir los toques
 
-- **Dos toques seguidos del botón físico, dentro del menú, NO mandan baliza.** Si estabas
-  escribiendo un valor, **cancelan lo escrito** y dejan el valor que había. Si no estabas
-  escribiendo, no hacen nada. Esto es a propósito: antes podían ejecutar dos veces la
+- **Dos toques seguidos del botón físico, dentro del menú, NO mandan baliza.** En la Faketec,
+  si estabas escribiendo, **cancelan lo escrito**. En el T-Echo, si estabas escribiendo,
+  **vuelven a la letra anterior** (por si te has pasado) y en un número **restan**. Si no
+  estabas escribiendo, no hacen nada. Esto es a propósito: antes podían ejecutar dos veces la
   misma orden, y dos veces un «borrar» o un «reiniciar» es exactamente lo que no
   queremos.
 - **Mientras hay un aviso de confirmación en pantalla** (ver más abajo), el táctil **no
@@ -570,7 +636,7 @@ interminable. Son **catorce secciones**, y cada una lleva dentro sus opciones:
 
 | Opción | Qué hace |
 |---|---|
-| **Modo repetidor** | **Apagado**, **WIDE1-1** o **WIDE1+WIDE2**: qué repite |
+| **Modo repetidor** | **Apagado**, **WIDE1-1**, **WIDE1+WIDE2** o **Solo WIDE2**: qué repite (ver «Rutas y saltos») |
 | **Lista negra** | Indicativos que **no** quieres repetir, separados por espacios |
 | **Silenciar (no emitir)** | El nodo deja de transmitir, pero sigue oyendo |
 
@@ -594,7 +660,7 @@ interminable. Son **catorce secciones**, y cada una lleva dentro sus opciones:
 
 | Opción | Qué hace |
 |---|---|
-| **Bluetooth** | **No hace nada.** El Bluetooth está fuera de esta versión |
+| **Bluetooth** | **No hace nada.** El Bluetooth está fuera de las versiones publicadas |
 | **PIN Bluetooth** | **No hace nada**, por el mismo motivo |
 
 ### Sensores
@@ -630,7 +696,7 @@ interminable. Son **catorce secciones**, y cada una lleva dentro sus opciones:
 | Opción | Qué hace |
 |---|---|
 | **Control por radio** | Aceptar órdenes mandadas por radio. **Viene apagado** |
-| **Operadores autorizados** | La lista de indicativos que pueden mandarle órdenes |
+| **Operadores autorizados** | Los indicativos que pueden **preguntarle** cosas por radio. Para cambiar algo hace falta la clave |
 | **Silenciar / Reactivar** | Cambia el silencio de la radio |
 
 ### Ajustes
@@ -655,7 +721,9 @@ interminable. Son **catorce secciones**, y cada una lleva dentro sus opciones:
   opción.
 - Los **números** se editan con una **rueda de caracteres**: el toque corto cambia el
   carácter donde estás, el toque largo pasa al siguiente. Al final de la rueda hay dos
-  símbolos especiales: **`<` borra la letra anterior** y **`~` guarda y sale**.
+  símbolos especiales: **`<` borra la letra anterior** y **`~` guarda y sale**. (El `<` faltaba
+  en la rueda hasta la b164: no se podía borrar.) En los textos largos la pantalla enseña el
+  trozo donde estás; el `_` es el hueco de la letra siguiente.
 - Los **interruptores** (sí/no) cambian con el toque largo, y ya está.
 - **Dos toques seguidos mientras editas** = cancelar: se queda el valor que había.
 
@@ -742,59 +810,83 @@ las dos cosas juntas.
 Cuando llega o sale tráfico, encima de la escena sale un **aviso** de un par de segundos
 (por ejemplo, la estación que acaba de oír y con qué señal), y la escena sigue debajo.
 
-## El menú, sección por sección
+## El menú: primero lo de cada día
 
-Son también **quince secciones**. La diferencia con el de la OLED está en los detalles
-que se marcan aquí:
+El botón físico, **largo**, abre el menú. Lo primero que sale son las cosas que se usan a
+diario; el resto está dentro de **Ajustes**, para que no estorbe:
+
+| Fila | Qué hace |
+|---|---|
+| **Salir** | Cierra el menú |
+| **Enviar baliza** | Manda tu posición. **El cursor empieza aquí**: abrir y tocar corto ya la manda. Si el GPS no tiene posición, manda la última conocida; si tampoco hay, lo dice |
+| **Mensajes** | Los **6 últimos** que has recibido, y cuántos te faltan por leer |
+| **Perfil** | Fijo, a pie, bici o coche |
+| **Volver a casa** | La lista de tus recorridos grabados, para volver por donde has venido |
+| **Dormir** | Lo duerme (lo despierta el reset, o la batería al subir) |
+| **Apagar** | Lo apaga del todo: solo lo enciende el **reset**. Pregunta antes |
+| **Ajustes** | Todas las secciones que vienen ahora |
+
+Abajo, en dos líneas, la pantalla **dice siempre qué hace cada botón** en ese momento. Después de
+cada acción sale el resultado en una banda negra: `Guardado`, `Sin posicion GPS`,
+`Consultas: SI`... Los ajustes de sí o no llevan una **casilla**: rellena quiere decir sí.
+
+> Si en la escena de Estado pone **`SIN INDICATIVO`** y **`no transmite`**, es que aún no has
+> puesto el tuyo: allí mismo te dice dónde se cambia.
+
+## Los ajustes, sección por sección
+
+Están dentro de **Ajustes**. Al volver de una sección, el cursor se queda donde estabas. Aquí
+se marcan las diferencias con la Faketec:
 
 ### Modo
 
 | Opción | Qué hace |
 |---|---|
-| **Modo** | Elige **Repetidor**, **Rastreador** o **Ambos**. Al entrar en la sección sale directamente la lista de los tres modos |
+| **Modo** | Elige **Repetidor**, **Rastreador** o **Ambos**. Se abre directamente la lista de los tres, con el cursor en el que tienes puesto |
 
 ### GPS
 
 | Opción | Qué hace |
 |---|---|
-| **GPS en repetidor** | Usar la posición del GPS en vez de la fija (solo tiene efecto en modo repetidor) |
+| **GPS repetidor** | Usar la posición del GPS en vez de la fija (solo tiene efecto en modo repetidor) |
 | **Ahorro de GPS** | Encender y apagar el GPS por ciclos (solo tiene efecto en modo repetidor) |
 | **Fijar coords** | Hace todo el trabajo solo: enciende el GPS, espera a que fije (sin tope de tiempo), espera a que la posición se asiente, la guarda como posición fija del aparato y **vuelve a apagar el GPS**. Funciona en cualquier modo, sin tocar antes «GPS en repetidor». Lo va contando en pantalla (satélites, `Muestra 7/20`, barra) y **se puede cancelar con el botón** mientras trabaja |
 | **Ver GPS** | Enseña si hay fijación, los satélites y la posición |
 
-> **Ojo con la primera y la segunda**: en la OLED se esconden cuando no sirven, y aquí
-> **salen siempre**, porque el operador pidió ver todas las opciones. Si no tienes el
-> nodo en modo repetidor, esas dos no hacen nada.
+> Las dos primeras solo hacen algo en modo repetidor.
 
 ### Balizas
 
 | Opción | Qué hace |
 |---|---|
-| **Enviar baliza** | Manda la baliza en ese momento (en rastreador, solo si hay fijación GPS) |
-| **Baliza rastreador** | Manda tu posición real, y solo si hay fijación: sin ella no manda nada y lo avisa |
+| **Enviar baliza** | Manda la baliza en ese momento |
+| **Baliza con GPS** | Manda tu posición real, y solo si hay fijación: sin ella no manda nada y lo avisa |
 | **Telemetria** | Manda la telemetría |
-| **Baliza cada (min)** | Cada cuánto se manda la baliza. De **15** a 240 minutos |
-| **Posicion comprimida** | Manda la posición en formato corto |
+| **Cada (min)** | Cada cuánto se manda la baliza. De **15** a 240 minutos |
+| **Comprimida** | Manda la posición en formato corto |
 
 ### Mensajes
 
 | Opción | Qué hace |
 |---|---|
-| **Msg rapido** | El texto del mensaje rápido |
+| **Texto rapido** | El texto del mensaje rápido |
+| **Enviar a ultimo** | Manda ese texto a la última estación que hayas oído |
 | **Reintentos** | Cuántas veces se repite un mensaje sin acuse. De 0 a 5 |
 
-> En esta pantalla **no hay** una fila para mandar el mensaje al último oído (la OLED sí
-> la tiene): el mensaje se manda desde el configurador web o desde la consola.
+**Cuando te llega un mensaje**, ocupa toda la pantalla y se queda hasta que tocas un botón (o 10
+minutos), para que no se te pase. Con un toque **corto** contestas: manda tu texto rápido o, si no
+tienes, `Recibido, gracias`; antes te enseña qué va a mandar. Si estabas en el menú no te lo quita
+de delante. Los 6 últimos quedan en **Mensajes** hasta que apagues el aparato.
 
-### Tracker
+### Rastreador
 
 | Opción | Qué hace |
 |---|---|
-| **Tracker cada (seg)** | Cada cuánto mandar posición sin perfil. De 10 a 3600 segundos |
+| **Cada (seg)** | Cada cuánto mandar posición sin perfil. De 10 a 3600 segundos |
 | **Distancia (m)** | Mandar también cada X metros (0 = no) |
-| **Tiempo min (seg)** | El mínimo entre dos balizas. De 10 a 120 segundos |
+| **Minimo (seg)** | El mínimo entre dos balizas. De 10 a 120 segundos |
 | **Perfil** | **Abre el editor de perfiles**: los cuatro perfiles y, debajo, **Editar ajustes** para cambiar el número del indicativo, el tiempo lento, el tiempo rápido, los metros y **el icono del mapa** del perfil activo |
-| **Enviar altitud** | Incluir la altura en la baliza |
+| **Altitud** | Incluir la altura en la baliza |
 | **Dormir entre** | Apagar el aparato entre una baliza y la siguiente |
 
 ### Radio
@@ -808,12 +900,12 @@ que se marcan aquí:
 | **Potencia** | La potencia de salida |
 | **CAD** | Escuchar antes de hablar |
 
-### Digi
+### Repetidor
 
 | Opción | Qué hace |
 |---|---|
-| **Modo digi** | **Apagado**, **WIDE1-1** o **WIDE1+WIDE2**: qué repite |
-| **Blacklist** | Indicativos que no quieres repetir |
+| **Modo digi** | **Apagado**, **WIDE1-1**, **WIDE1+WIDE2** o **Solo WIDE2**: qué repite (ver «Rutas y saltos») |
+| **No repetir** | Indicativos que no quieres repetir |
 | **Silenciar** | El nodo deja de transmitir, pero sigue oyendo |
 
 ### APRS
@@ -828,7 +920,7 @@ que se marcan aquí:
 | **Path ambos** | Los saltos que pides en modo Ambos |
 | **Simbolo** | **El icono con el que sales en el mapa.** Es un ajuste aparte del perfil |
 | **Comentario** | El texto que acompaña a tu baliza |
-| **Latitud** y **Longitud** | La posición fija del repetidor |
+| **Latitud** y **Longitud** | La posición fija del repetidor. Aquí **solo se miran**: para cambiarlas usa **Fijar coords** o el configurador |
 | **Consultas** | Si contesta a las preguntas que le hagan por radio |
 | **TNC usb** | **Apagado**, **TNC2 texto** o **KISS**, para usarlo como módem |
 
@@ -836,7 +928,7 @@ que se marcan aquí:
 
 | Opción | Qué hace |
 |---|---|
-| **Bluetooth** y **PIN BT** | **No hacen nada.** El Bluetooth está fuera de esta versión |
+| **Bluetooth** y **PIN BT** | **No hacen nada.** El Bluetooth está fuera de las versiones publicadas (hay una de prueba para el T-Echo, sin terminar de comprobar) |
 
 ### Sensores
 
@@ -844,7 +936,7 @@ que se marcan aquí:
 |---|---|
 | **Enviar WX** | Mandar el paquete de meteorología. **Viene activado** |
 | **Enviar telem** | Mandar la telemetría. **Viene activada** |
-| **Telem cada (min)** | Cada cuánto. **0 = solo a mano**; si no, de 15 a 720 |
+| **Telem (min)** | Cada cuánto. **0 = solo a mano**; si no, de 15 a 720 |
 | **WX cada (min)** | Cada cuánto la meteorología. **0 = solo a mano**; si no, de 15 a 720 |
 | **Corr sonda** | Ajuste de la sonda exterior de temperatura |
 | **Ajuste chip** | Ajuste del sensor de dentro de la caja |
@@ -854,7 +946,7 @@ que se marcan aquí:
 | Opción | Qué hace |
 |---|---|
 | **Auto-avance** | Que las escenas vayan rotando solas cada 45 segundos |
-| **Apagar pantalla(s)** | **En esta pantalla no hace nada** (la tinta no se apaga por tiempo: la imagen se queda). El menú lo marca con un asterisco |
+| **Apagar (seg)** | **En esta pantalla no hace nada** (la tinta no se apaga por tiempo: la imagen se queda). El menú lo marca con un asterisco |
 | **Avisos** | **En esta pantalla no hace nada**: los avisos de tráfico salen siempre. También va marcado con un asterisco |
 
 ### Energia
@@ -870,22 +962,17 @@ que se marcan aquí:
 
 | Opción | Qué hace |
 |---|---|
-| **Control remoto** | Aceptar órdenes por radio. **Viene apagado** |
+| **Activado** | Aceptar órdenes por radio. **Viene apagado** |
 | **Operadores** | La lista de indicativos autorizados |
-| **Silenciar/act** | Cambia el silencio de la radio |
+| **Silenciar** | Cambia el silencio de la radio |
 
-### Ajustes
+### Reinicio
 
 | Opción | Qué hace |
 |---|---|
 | **Reiniciar** | Reinicia el aparato (pide confirmación) |
 | **Valores fabrica** | Vuelve a los valores de origen. **Conserva tu indicativo** (pide confirmación) |
 | **Borrado** | Borra todo, incluido el indicativo (pide confirmación) |
-
-Además, en el **menú principal** (antes de las secciones) hay una fila **Dormir**, que
-apaga el aparato sin entrar en la sección de energía **y sin pedir confirmación** (decisión
-del 2026-09-16: elegir esa fila ya es confirmar; dormir no borra nada y se sale con el
-reset), y una fila **Salir** arriba y otra a media lista.
 
 > **El asterisco.** En las secciones donde hay algún ajuste que **en esta pantalla no
 > hace nada** (Pantalla y Bluetooth), el menú lo marca con un **asterisco** y lo explica
@@ -895,29 +982,33 @@ reset), y una fila **Salir** arriba y otra a media lista.
 
 ### Tracks
 
-Es lo del guiado, explicado largo mas arriba (ver «Guiarte por un track»). Aqui solo, lo que hace
-cada fila:
+- **Volver a casa** — la lista de tus recorridos grabados (es la misma del menú principal).
+- **Las 5 ranuras** — las rutas que hayas cargado desde el ordenador.
 
-- **Track en vivo** — abre la lista de tracks por tu track grabado.
-- **Ranuras: N/5** — abre la lista de tracks por las ranuras, y dice cuantas tienes cargadas.
-- **Volver a casa** — te guia de vuelta por tu track en vivo, al reves. Es el atajo.
+Está explicado en «Guiarte por un track».
 
 ## Cómo se navega y cómo se cambian los valores
 
-- **Táctil**: mueve el cursor por la lista, y **cambia el valor** cuando estás dentro de
-  una opción.
-- **Físico, toque corto**: entra en la opción y **confirma**. En un texto, pasa a la letra
-  siguiente.
-- **Físico, toque largo**: **vuelve atrás** un nivel. Si estabas escribiendo, guarda lo
-  escrito.
-- En las opciones de elegir entre varias (el modo, la frecuencia, el ancho de banda) se
-  abre una **lista con todas las opciones**, la que está puesta marcada y las filas
-  **Volver** y **Salir** arriba.
-- Los **números y las listas se guardan al momento**: cada toque del táctil cambia el
-  valor **y lo deja guardado**, no hay que confirmar nada.
-- Los **textos** (el indicativo, el comentario) se escriben letra a letra: el táctil
-  cambia la letra, el físico corto pasa a la siguiente posición y el físico largo guarda
-  y sale.
+- **Táctil**: baja por la lista. Dentro de una opción, **cambia el valor**.
+- **Físico, corto**: entra y **confirma**.
+- **Físico, largo**: **vuelve atrás** un nivel.
+- Para **elegir entre varias** (modo, frecuencia, ruta...) sale la lista entera, con el cursor ya
+  puesto en la que tienes.
+- Los **números** se guardan al momento: el táctil suma, dos toques del físico restan.
+
+**Escribir un texto** (indicativo, comentario...):
+
+| Botón | Qué hace |
+|---|---|
+| **Táctil** | Letra siguiente |
+| **Físico, dos toques** | Letra anterior (por si te has pasado) |
+| **Físico, corto** | Pasa a la posición siguiente |
+| **Físico, largo** | **Guarda** y sale |
+
+El **cuadrado negro** es el final del texto: ponlo donde quieras cortar. En cada campo salen solo
+las letras que valen (en el indicativo, letras, números y guion). Si lo dejas a medias **90
+segundos**, se cierra **sin guardar**.
+
 - **El editor de perfiles** funciona igual: en la lista de perfiles, el táctil se mueve y
   el físico corto **elige el perfil** (queda activo al momento); en **Editar ajustes**,
   el táctil cambia el valor del campo y el físico corto pasa al campo siguiente (SSID,
@@ -928,9 +1019,8 @@ cada fila:
 ## Las acciones peligrosas piden confirmación: dos pulsaciones cortas
 
 **Dormir NO está en esta lista** (decisión del 2026-09-16): si eliges la fila **Dormir**, el
-nodo se duerme y ya. Aquí se hace de otra forma que en la OLED, porque la pantalla es lenta,
-y solo lo piden las acciones que **borran o reinician**: **Reiniciar**, **Valores fabrica**
-y **Borrado**:
+nodo se duerme y ya. Preguntan antes las que **borran, reinician o apagan del todo**:
+**Reiniciar**, **Valores fabrica**, **Borrado** y **Apagar**:
 
 1. La primera pulsación **corta** del físico **no ejecuta nada**: la pantalla se llena con un
    aviso que pone **CONFIRMAR**, el nombre de la acción y **«pulsa corto otra vez para
@@ -951,11 +1041,10 @@ y **Borrado**:
 > propia última línea, «físico largo: cancelar»). Lo cazó el operador: «mantengo pulsado y solo
 > sale del menú». Ya dice lo que hace.
 
-## El menú se cierra solo a los 15 segundos
+## El menú se cierra solo a los 30 segundos
 
-Si no tocas nada durante **15 segundos**, el menú se cierra y la pantalla vuelve al
-carrusel de escenas. Es el mismo tiempo que dura el aviso de confirmación, así que el
-aviso nunca se queda más rato que el menú.
+Si no tocas nada durante **30 segundos** (90 si estás escribiendo), el menú se cierra y vuelve el
+carrusel. Con esta pantalla, que tarda en dibujar, los 15 de antes se quedaban cortos.
 
 ## La luz de la pantalla
 
@@ -1211,7 +1300,7 @@ una ruta no cabe, **te lo dice con el motivo, no la recorta en silencio**.
 - **Guiar con una ranura no estropea tu track en vivo**: se para de grabar mientras dura, y sigue
   donde lo dejó cuando le das a «Finalizar guiado».
 - **La pantalla de guiado no se cierra sola.** Se queda hasta que tú sales (pulsación larga). Las
-  demás pantallas del menú sí se cierran solas a los 15 segundos.
+  demás pantallas del menú sí se cierran solas a los 30 segundos.
 
 ## La antena es lo más importante
 
@@ -1224,6 +1313,12 @@ tardar **minutos** o no fijar nunca, aunque esté en una ventana.
 - **En caliente** (el GPS guarda datos de órbita recientes): fija en **segundos**.
 - **En frío** (sin datos, por mucho tiempo apagado): hay que descargar el almanaque
   entero, y eso son **minutos** con cielo abierto.
+
+## Si el GPS se queda colgado
+
+El aparato lo vigila. Si el GPS **no dice nada durante un minuto**, lo reinicia. En el T-Echo también
+si lleva **10 minutos encendido sin conseguir posición** (pasa al dejarlo bajo techo toda la noche).
+Si no sirve, espera cada vez más antes de repetirlo. No tienes que hacer nada.
 
 ## Cuando no fija, ¿está roto?
 
@@ -1280,9 +1375,12 @@ la vista, que es lo que te dice que el receptor está trabajando. Si quieres par
 ## «Ahorro de GPS» y «GPS en repetidor»
 
 Estas dos opciones **solo actúan en modo Repetidor**. Allí el GPS se apaga y se enciende
-por ciclos para no gastar batería, o se usa la posición del GPS en vivo en vez de la
+por ciclos para no gastar batería (quieto, unos 20 segundos encendido de cada 140), o se usa la posición del GPS en vivo en vez de la
 fija. **En Rastreador y en Ambos el GPS va siempre encendido**: apagarlo le hace perder
 los satélites y volver a empezar.
+
+> **Hasta la b164 el «Ahorro de GPS» no ahorraba**: el aparato apagaba el GPS y lo volvía a
+> encender al instante. Está corregido en la b167.
 
 > **En la OLED estas dos opciones se esconden** cuando no sirven (en Rastreador y en
 > Ambos), para que no toques algo que no hace nada. **En el T-Echo salen siempre**, pero
@@ -1325,6 +1423,22 @@ No confundas dos cosas que van separadas:
 - **La ruta** decide si **te repiten a ti**.
 - **El modo repetidor** decide si **repites tú** a los demás.
 
+## Qué repite tu nodo
+
+| Modo repetidor | Qué hace | Para qué |
+|---|---|---|
+| **Apagado** | No repite | |
+| **WIDE1-1** | Solo el primer salto | Repetidor de relleno: un valle, un pueblo |
+| **WIDE1+WIDE2** | El primer salto y los siguientes | Lo normal. Viene así de fábrica |
+| **Solo WIDE2** | Deja el primer salto a los de relleno | Sitios muy altos **con otros repetidores cerca** |
+
+> Si no hay repetidores de relleno por la zona, **no pongas «Solo WIDE2»**: a quien pida el primer
+> salto no lo repetiría nadie.
+
+Antes de repetir, el nodo espera **un turno al azar** (hasta 1,6 segundos) y comprueba que nadie esté
+hablando. Así, si varios repetidores oyen lo mismo, no contestan todos a la vez pisándose. Y si está
+**recibiendo** algo, no lo corta por transmitir.
+
 ---
 
 # Balizas, telemetría y meteorología
@@ -1337,17 +1451,22 @@ Es el mensaje que dice dónde estás. Lleva:
 - La **hora del GPS**, el **rumbo**, la **velocidad** y, si quieres, la **altura**.
 - El **símbolo** que elijas (coche, persona, bici, repetidor...), para que en el mapa se
   vea de un vistazo qué eres.
-- Un **comentario** tuyo, si lo rellenas.
+- Un **comentario** tuyo, si lo rellenas. Con **«Comentario cada N balizas»** (en el configurador,
+  de 1 a 20) solo va en una de cada N, que ahorra aire. En la primera tras encender y en las que
+  mandas a mano va siempre.
 - Los datos de los **sensores** que tengas, en texto legible: por ejemplo
   `H37% 26.1C 969.0hPa`.
 - La **tensión de la batería**.
 - El **aviso de batería baja** cuando toca.
 
 **Cada cuánto sale**: **30 minutos** de fábrica, y **se puede cambiar** (mínimo 15
-minutos). Los motivos de esos números están explicados en el capítulo de los tiempos de
+minutos). Si a esa hora el canal está ocupado, se reintenta al minuto. Los motivos de esos números están explicados en el capítulo de los tiempos de
 emisión.
 
 ## Lo bien que se porta cuando estás parado
+
+Al parar, cuando llevas **un minuto quieto**, manda **una** baliza para que el mapa te ponga donde
+estás de verdad. Un semáforo no cuenta.
 
 Parado, el nodo **sigue publicando su posición cada 15 minutos**. Son unas dos tramas por
 hora, ocupación mínima del canal, y sirve para que el mapa no se quede con una posición
@@ -1377,6 +1496,12 @@ estándar** con canales y unidades (tensión, corriente, temperatura, humedad y 
 Es lo que hace que aprs.fi dibuje las gráficas. Los nombres de los canales se ajustan
 solos a los sensores que tengas: si no hay sonda de temperatura, ese canal se llama `na`
 y **no se manda un cero falso**.
+
+## El porcentaje de batería
+
+El tanto por ciento de la pantalla sigue la descarga real de una batería de litio, y el
+**0 %** es la tensión a la que el nodo se duerme. Con **3 pilas NiMH** es solo orientativo:
+fíjate en la tensión.
 
 ## El aviso de batería baja
 
@@ -1416,9 +1541,10 @@ manda desde el configurador web, por comandos, o desde la propia pantalla del no
 
 - Si el otro **contesta con un acuse**, el nodo te lo avisa en pantalla (y en el T-Echo
   Plus, con una vibración distinta).
-- Si **no contesta**, el nodo **reintenta** el mismo mensaje cada 30 segundos (3 veces de
+- Si **no contesta**, el nodo **reintenta** el mismo mensaje al minuto y luego cada 2 minutos (3 veces de
   fábrica) y luego se rinde y lo apunta.
-- Los mensajes que **te llegan** salen en pantalla y quedan en el registro.
+- Los mensajes que **te llegan** salen en pantalla y quedan en el registro. En el T-Echo se pueden
+  **contestar y volver a leer** (ver «El menú: primero lo de cada día»).
 
 Puedes guardar **un mensaje fijo** («mensaje rápido») y mandarlo al último que hayas oído
 con un par de toques, sin escribir nada.
@@ -1433,8 +1559,9 @@ evento para avisar a todo el mundo a la vez sin repetir el mensaje estación por
 Un objeto es **un punto con nombre en el mapa de los demás**: un puesto de control, un
 repetidor portátil, un campamento. Se publica y se borra cuando quieras.
 
-> Los objetos necesitan **hora del GPS**. Si no hay fijación, el nodo no los manda: un
-> sello de tiempo falso es peor que no mandarlo.
+> Con hora del GPS, el objeto lleva la hora. Sin ella sale marcado como **«sin hora»**, que
+> es una marca prevista en APRS. Al borrarlo, el nodo repite su última posición: sin ella, los
+> mapas no hacen caso del borrado.
 
 ---
 
@@ -1460,6 +1587,7 @@ En el registro, cada baliza de posición anota **el motivo**:
 | **C** | Por un giro |
 | **D** | Por distancia recorrida |
 | **M** | A mano (se la pediste tú) |
+| **S** | Acabas de parar (una sola, tras un minuto quieto) |
 | **P** | Parado (la baliza lenta de los 15 minutos) |
 | **L** | Es la **última posición conocida** (histórica, no de ahora) |
 
@@ -1570,29 +1698,98 @@ quedas sin poder cambiarlo**.
 
 # El control remoto por radio
 
-El nodo admite **órdenes por radio**, mandadas como mensaje APRS desde otro equipo. Por
-seguridad **viene apagado** y hay que poner una **lista de operadores autorizados**: sin
-esa lista, el nodo no obedece a nadie por radio.
+Sirve para manejar un nodo que está **lejos** (en el monte, en un repetidor) desde otro nodo
+que tienes enchufado. Las órdenes viajan como mensajes APRS normales. **Viene apagado.**
 
-Con el control remoto activo se puede, por ejemplo, pedirle que mande una baliza, que
-diga cómo está, o preguntarle qué ha oído. Puede resultar muy útil para un nodo en el
-monte al que no quieres subir a tocarlo.
+Hay dos niveles:
 
-Las **consultas** son otra cosa: son preguntas sueltas (por ejemplo, «¿dónde estás?») que
-cualquiera puede hacerle **si las tienes activadas**. Vienen apagadas. Curiosidad útil:
-aunque estén apagadas, **si alguien le pregunta, el T-Echo Plus vibra** con la alerta
-larga, que es justo lo que se quiere para encontrar el aparato.
+- **Preguntar** (`ping`, `status`, `bat`, `rxlog`, `reset_reason`): lo puede hacer, sin clave,
+  quien esté en la lista de **operadores autorizados**. El nodo contesta una pregunta cada
+  10 segundos como mucho.
+- **Cambiar algo** (callarlo, reiniciarlo, la potencia, el indicativo…): hace falta una
+  **clave**. En APRS cualquiera puede escribir el indicativo de otro, así que el indicativo
+  solo no demuestra nada.
 
-> **Recomendación**: activa el control remoto solo si lo vas a usar, y con la lista de
-> autorizados bien puesta. Es una puerta abierta a tu nodo.
+> **La orden va firmada, no oculta.** Cualquiera que escuche puede leerla —en las bandas de
+> aficionado no se puede cifrar—, pero no puede cambiarla, copiarla para otro nodo ni volver a
+> usarla: cada orden lleva un número que solo vale una vez.
+
+## Prepararlo (una vez, con cable)
+
+1. Enchufa el nodo que va a **mandar** y escribe en la consola `clave nueva`. Enseña la clave
+   **una sola vez**: apúntala.
+2. Enchufa el nodo que va a **obedecer** y escribe `clave` seguido de esa misma clave.
+3. En ese mismo nodo, enciende el **Control por radio**.
+
+La clave solo se pone por el cable y no se puede leer de vuelta. `clave ?` enseña cuatro letras
+de comprobación: si coinciden en los dos nodos, la clave es la misma.
+
+## Mandar órdenes
+
+Desde la app: **Acciones → Control remoto por radio**. O desde la consola del nodo enchufado:
+
+    remoto EA2OY-11 status
+
+| Orden | Qué hace |
+|---|---|
+| `ping` · `status` · `bat` · `rxlog` · `reset_reason` | Preguntar cómo está |
+| `ver <ajuste>` | Leer un ajuste |
+| `mute` · `unmute` | Callarlo o devolverle la voz |
+| `beacon` | Que mande su baliza |
+| `reboot confirm` | Reiniciarlo |
+| `storm 60` | Dormirlo esos minutos (de 1 a 720). Dormido no oye nada |
+| `set <ajuste> <valor>` | Cambiar un ajuste |
+| `indicativo EA2OY-12` | Cambiarle el indicativo |
+
+La respuesta empieza por `R` y el número de la orden. Si no llega, **puedes repetir la orden**
+desde la app o la consola: será una orden nueva.
+
+Por radio **no se puede** borrar el nodo, ponerlo en modo grabación, volver a los valores de
+fábrica, cambiar la clave ni apagar el propio control remoto.
+
+## Los cambios delicados van a prueba
+
+El **indicativo**, la **frecuencia** y los demás datos de la radio, la **potencia**, el **modo**,
+los **autorizados** y las **tensiones de la batería** pueden dejarte sin nodo. Por eso duran
+**10 minutos** y se deshacen solos si no los confirmas:
+
+1. Mandas el cambio. El nodo contesta «A PRUEBA» y lo aplica.
+2. Si ha cambiado de indicativo o de frecuencia, avisa él mismo desde el sitio nuevo.
+3. Si todo va bien, mándale `ok` (el botón **Confirmar** de la app). Entonces lo guarda.
+
+Si cambias el **indicativo**, el `ok` va **al nuevo**. Si cambias la **frecuencia**, tu nodo
+también tiene que pasarse a ella para mandarlo (y tu nodo no la coge hasta que lo reinicias), todo
+antes de los 10 minutos. Y si no mandas nada, o el nodo se reinicia,
+vuelve a lo de antes. `cancela` lo deshace en el momento.
+
+## Cosas que conviene saber
+
+- La orden se manda al **indicativo del nodo** (el que tiene puesto en la configuración), no al
+  número con el que sale en el mapa cuando hace de rastreador.
+- Un nodo **en silencio** no manda ni acuses. Solo contesta a las órdenes firmadas, que son las
+  que pueden devolverle la voz.
+- Un nodo **dormido** (batería baja, `storm`, ahorro del rastreador) no oye órdenes.
+- Desde **Internet** (APRSdroid sin radio, por ejemplo) se le puede preguntar si hay un iGate que
+  pase los mensajes a radio. Para cambiar algo hace falta igualmente la firma.
+- Si reinicias el nodo que manda con `wipe`, su numeración empieza de cero y el otro contestará
+  «numero gastado, pon ahi: remoto num N». Escribe eso mismo en el que manda y listo: **no hace
+  falta cambiar la clave**.
+
+Las **consultas** son otra cosa: preguntas sueltas (por ejemplo, «¿dónde estás?») que cualquiera
+puede hacerle **si las tienes activadas**. Vienen apagadas. Aunque estén apagadas, **si alguien le
+pregunta, el T-Echo Plus vibra** con la alerta larga, que es justo lo que se quiere para encontrar
+el aparato.
+
+> **Recomendación**: activa el control remoto solo en los nodos que lo necesiten, y guarda la
+> clave como guardarías una contraseña.
 
 ---
 
 # El configurador web
 
 Es **una sola página** que se abre en **Chrome o Edge** y habla con el nodo por el cable
-USB. Tiene cuatro pestañas: **Estado en vivo**, **Configuración**, **Acciones** y
-**Registro de viaje**.
+USB. Tiene cinco pestañas: **Estado en vivo**, **Configuración**, **Acciones**,
+**Registro de viaje** y **Guiado** (esta, solo para los T-Echo).
 
 ## Qué se puede hacer desde él
 
@@ -1634,7 +1831,8 @@ USB. Tiene cuatro pestañas: **Estado en vivo**, **Configuración**, **Acciones*
   aplican al guardar**: necesitan **reiniciar** el nodo. La página también lo dice.
 - **No se puede usar en Firefox ni en Safari**, porque no tienen la función que hace
   falta para hablar por USB.
-- **No se puede configurar el nodo por radio ni por wifi**: siempre por el cable.
+- **Las placas sin WiFi no se configuran por wifi** (las que la tienen, sí: ver «Configurar por WiFi»): por el cable o, si tienes puesta la clave, por radio (capítulo del
+  control remoto).
 
 > **Un detalle del formulario de la baliza**: el mínimo de la baliza de posición son
 > **15 minutos**, igual que en el menú del aparato. Por debajo de eso, el nodo **rechaza
@@ -1683,6 +1881,26 @@ nodo.
 
 ---
 
+# Configurar por WiFi (solo placas con ESP32)
+
+> Probado en el ordenador con un nodo simulado. **Falta probarlo en una placa.**
+
+Es el mismo configurador, con los mismos ajustes, pero lo sirve el propio nodo: vale cualquier móvil y
+no hace falta cable ni Internet.
+
+1. Sin indicativo puesto, el nodo crea su red **Kacho-XXXX** y la pantalla enseña el nombre y la clave.
+2. Conecta el móvil a esa red. Si la página no se abre sola, entra en `http://4.3.2.1`.
+3. Pon indicativo, posición y, si quieres, tu WiFi. Pulsa «Guardar en el nodo».
+
+- **Desde casa:** la página se abre en la dirección que enseña la pantalla o en `http://kacho-INDICATIVO.local`, con la clave del nodo. Sin iGate, elige «Siempre en la WiFi de casa» (gasta más).
+- **Volver a encender la red propia:** menú > WIFI > Red propia, o la orden `wifi on`. La LoRa32, que no trae botón, la abre 5 minutos cada vez que se enchufa.
+- **Se apaga sola** a los 15 minutos sin uso. Si falla la WiFi de casa 5 minutos, vuelve a encenderse.
+- **La clave** es distinta en cada nodo: menú > WIFI > Ver clave, o la orden `wifi` por el cable. Se cambia en la página.
+- En la WiFi de casa la página va sin cifrar (http): úsala solo en una red de confianza.
+- El borrado total y la grabación del firmware siguen siendo solo por el cable.
+
+---
+
 # Cómo se actualiza el firmware
 
 ## A mano, con la unidad de memoria
@@ -1697,36 +1915,39 @@ nodo.
 
 ## Qué fichero va en cada placa
 
-Los ficheros se descargan de la carpeta **`firmware/release/`** del repositorio del proyecto.
-Estos son los nombres exactos, y **estos ocho son todos los que hay**:
+Están en la [guía de grabación](https://ea2oy.github.io/CONFIGURADOR-WEB-APRS-EA2OY/flasher.html) y en
+la carpeta **`firmware/release/`** del proyecto. Hay dos versiones:
 
-| Placa | Fichero | Ojo con |
+- **b164**: la que lleva tiempo publicada. Es la recomendada para un nodo al que cueste subir.
+- **b167**: la nueva, con todo lo que cuenta este manual. **Está sin probar en los aparatos**: pruébala
+  primero en la mesa y guarda antes la configuración con «Exportar JSON».
+
+| Placa | El nombre termina en | Versiones |
 |---|---|---|
-| Faketec con HT-RA62 | `KachoSystem_v1.0alpha_b13_Faketec_HT-RA62_433.uf2` | — |
-| Faketec con E22P | `KachoSystem_v1.0alpha_b13_Faketec_E22P-433M30S.uf2` | Si grabas el otro, la potencia y el encendido del módulo no son los correctos |
-| T-Echo **o T-Echo Plus** con cargador de arranque **versión 6** | `KachoSystem_v1.0alpha_b3_LilyGO_T-Echo.uf2` | Es el último que hay para la versión 6: **no existe uno más nuevo** (ver abajo) |
-| T-Echo con cargador de arranque **versión 7** | `KachoSystem_v1.0alpha_b13_LilyGO_T-Echo_S140v7.uf2` | Si te equivocas, se pisan los últimos 4 KB del cargador y la radio deja de funcionar |
-| T-Echo **Plus** con cargador de arranque **versión 7** | `KachoSystem_v1.0alpha_b13_LilyGO_T-Echo-Plus_S140v7.uf2` | Es el que lleva los avisos de vibración y sonido |
+| Faketec con HT-RA62 | `Faketec_HT-RA62_433.uf2` | b164 y b167 |
+| Faketec con E22P | `Faketec_E22P-433M30S.uf2` | b164 y b167 |
+| T-Echo | `LilyGO_T-Echo_S140v7.uf2` | b164 y b167 |
+| T-Echo Plus | `LilyGO_T-Echo-Plus_S140v7.uf2` | b164 y b167 |
+| LoRa32 V2.1 | `LilyGO_LoRa32_V2.1_433.bin` | solo b167 |
+| Heltec V3 y V3.2 | `Heltec_V3_y_V3.2_433.bin` | solo b167 |
+| T-Beam V1.0 a V1.2 con SX1278 | `LilyGO_T-Beam_V1.0-V1.2_SX1278_433.bin` | solo b167 |
 
-> **Los cuatro ficheros viejos siguen en la carpeta a propósito**, no son basura que se haya
-> olvidado: `KachoSystem_v1.0alpha_b3_Faketec_HT-RA62_433.uf2`,
-> `KachoSystem_v1.0alpha_b3_Faketec_E22P-433M30S.uf2`,
-> `KachoSystem_v1.0alpha_b3_LilyGO_T-Echo-Plus.uf2` y
-> `KachoSystem_v1.0alpha_b3_LilyGO_T-Echo.uf2`. Los tres primeros los han sustituido los `b13`
-> de arriba para esas mismas placas; **el cuarto, no**: es el que sigue valiendo para un T-Echo
-> con cargador **versión 6**, porque **no hay build `b13` para la versión 6**. Si tu T-Echo trae
-> la versión 6 y quieres lo último, hay que **actualizar antes el cargador de arranque** a la
-> versión 7, y eso no lo hace este proyecto.
+**Los T-Echo necesitan el cargador de arranque versión 7.** Entra en modo grabación, abre la unidad y
+mira el fichero **`INFO_UF2.TXT`**: tiene que poner **`SoftDevice: S140 version 7.x`**. Si pone
+**6.1.1**, **no lo grabes**: pisaría parte del cargador. Para esos aparatos no hay fichero.
 
-**Cómo saber qué versión de cargador de arranque trae tu T-Echo**: entra en modo
-grabación (dos toques al reset), abre la unidad y mira el fichero **`INFO_UF2.TXT`**. Si
-pone **`SoftDevice: S140 version 7.x`**, te toca el firmware de la versión 7. Si pone
-**6.1.1**, usa el `..._b3_LilyGO_T-Echo.uf2`. **No son intercambiables.**
+## Las placas con ESP32
 
-> **El fichero de la versión 6 vale para las dos placas** (T-Echo y T-Echo Plus): el pinout es
-> el mismo, así que cruzarlos no rompe nada. Lo que **no** lleva, por ser más antiguo, es el
-> **menú y las escenas de la pantalla de tinta electrónica** ni los **avisos de vibración y
-> sonido del Plus**.
+No crean unidad de memoria: se graban desde el navegador, con la página de Espressif.
+
+1. **Pon la antena.** Con Chrome o Edge, abre <https://espressif.github.io/esptool-js/>.
+2. Enchufa la placa, pulsa **Connect** y elige su puerto. Si la Heltec no conecta: mantén **PRG**, pulsa
+   **RST** y suelta.
+3. Si la placa llevaba **otro** firmware, pulsa antes **Erase Flash**. Borra todo lo que tuviera.
+4. En la dirección escribe **0x0**, elige el `.bin` de tu placa y pulsa **Program**.
+5. Al terminar, pulsa reset. El nodo crea su red WiFi y la pantalla enseña cómo entrar.
+
+Para actualizar desde nuestro propio firmware, lo mismo **sin** el paso 3: la configuración se conserva.
 
 ## El atajo de los 1200 baudios
 
@@ -1768,6 +1989,9 @@ oigamos mejor.
 ---
 
 # Preguntas frecuentes
+
+**¿Puedo configurarlo con el móvil?**
+Con una placa ESP32, sí, por WiFi. Con las demás, con la app Android y un cable USB-C.
 
 **No aparezco en el mapa.**
 Comprueba por este orden: (1) que le has puesto **tu indicativo** (sin él no emite
@@ -1858,7 +2082,7 @@ GPS.
 | Frecuencia de la red | **433,775 MHz** |
 | Modulación | LoRa · **SF12** · ancho **125 kHz** · codificación **4/5** |
 | Potencia | Hasta **22 dBm** con la HT-RA62. Con el módulo **E22P**: 8 dBm de fábrica y **12 dBm como máximo** (lleva amplificador propio) |
-| Microcontrolador | Nordic **nRF52840** (Cortex-M4) |
+| Microcontrolador | Nordic **nRF52840** (Cortex-M4), o ESP32 / ESP32-S3 en las placas con WiFi |
 | Memoria | 1 MB de flash, 256 KB de RAM |
 | Alimentación | Litio de 1 celda, 3 pilas NiMH, o USB |
 | Medida de la batería | Divisor de tensión **obligatorio de 1 MΩ + 1 MΩ** (factor 2) en las placas nRF52840 con E22P |
@@ -1885,8 +2109,8 @@ aprs.fi y los demás visores.
 **Digipeater / repetidor** — Equipo que oye una trama y la vuelve a emitir para que
 llegue más lejos.
 
-**iGate** — La puerta entre la radio y APRS-IS. **Este aparato no lo es** (no tiene
-internet).
+**iGate** — La puerta entre la radio y APRS-IS. Solo pueden serlo las placas con WiFi
+(las de ESP32).
 
 **Indicativo y SSID** — Tu identificación de radioaficionado (por ejemplo `EA2ABC`) y un
 número que distingue varios equipos tuyos (`EA2ABC-7`, `EA2ABC-10`).

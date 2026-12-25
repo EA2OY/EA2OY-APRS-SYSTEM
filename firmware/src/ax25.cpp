@@ -114,6 +114,28 @@ bool ax25ValidAddress(const char *text) {
   return parseAddress(text, call, sizeof(call), &ssid, nullptr) == AX25_OK;
 }
 
+size_t ax25SoloAscii(char *s) {
+  // En UTF-8 van en dos bytes: 0xC3 y uno de estos 64.
+  static const char kLatinas[] =
+      "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+  size_t o = 0;
+  for (size_t i = 0; s[i] != '\0'; i++) {
+    const unsigned char c = (unsigned char)s[i], sig = (unsigned char)s[i + 1];
+    if (c == 0xC3 && sig >= 0x80 && sig <= 0xBF) {
+      s[o++] = kLatinas[sig - 0x80];
+      i++;
+    } else {
+      s[o++] = (c < 0x20 || c > 0x7E) ? '.' : (char)c;
+    }
+  }
+  s[o] = '\0';
+  return o;
+}
+
+bool ax25SinIndicativo(const char *t) {
+  return t == nullptr || strncasecmp(t, "NOCALL", 6) == 0 || strncasecmp(t, "N0CALL", 6) == 0;
+}
+
 int ax25Build(const char *src, uint8_t srcSsid, const char *dst, uint8_t dstSsid,
               const char *path, const uint8_t *info, size_t infoLen, uint8_t *out,
               size_t outMax) {
@@ -176,7 +198,10 @@ int ax25Build(const char *src, uint8_t srcSsid, const char *dst, uint8_t dstSsid
     const bool last = (i + 1 == nPath);
     writeAddress(out + o, pathCall[i], pathSsid[i], last);
     // H bit (0x80 in the SSID byte) = this digipeater already repeated the frame.
-    if (pathRepeated[i]) out[o + 6] |= 0x80;
+    // En texto el '*' va solo en el ULTIMO que repitio y vale para todos los de antes.
+    bool ya = false;
+    for (size_t j = i; j < nPath; j++) ya = ya || pathRepeated[j];
+    if (ya) out[o + 6] |= 0x80;
     o += kAddrLen;
   }
   out[o++] = kCtrlUI;  // UI frame
@@ -200,6 +225,10 @@ int ax25Parse(const uint8_t *frame, size_t len, Ax25Text *out) {
   if (!readAddress(frame + o, &last, out->src, sizeof(out->src))) return AX25_ERR_CALLSIGN;
   o += kAddrLen;
 
+  // El '*' marca hasta donde se ha repetido ya: sale del bit H de cada direccion. Antes se
+  // ponia SIEMPRE en la ultima, asi que lo que mandaba un programa por KISS salia al aire
+  // como "WIDE1-1*" (ya repetido) y ningun repetidor lo tocaba.
+  size_t finRepetido = 0;
   while (!last) {
     if (o + kAddrLen > len) return AX25_ERR_SHORT;
     // Room for one more address (9), the separator (1), the '*' (1) and the NUL.
@@ -208,8 +237,13 @@ int ax25Parse(const uint8_t *frame, size_t len, Ax25Text *out) {
     if (!readAddress(frame + o, &last, addr, sizeof(addr))) return AX25_ERR_CALLSIGN;
     if (out->path[0] != '\0') strncat(out->path, ",", sizeof(out->path) - strlen(out->path) - 1);
     strncat(out->path, addr, sizeof(out->path) - strlen(out->path) - 1);
-    if (last) strncat(out->path, "*", sizeof(out->path) - strlen(out->path) - 1);
+    if (frame[o + 6] & 0x80) finRepetido = strlen(out->path);
     o += kAddrLen;
+  }
+  if (finRepetido > 0) {   // hay sitio: arriba se reservan 12 por direccion
+    memmove(out->path + finRepetido + 1, out->path + finRepetido,
+            strlen(out->path + finRepetido) + 1);
+    out->path[finRepetido] = '*';
   }
 
   if (o + 2 > len) return AX25_ERR_SHORT;

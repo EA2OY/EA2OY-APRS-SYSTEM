@@ -14,6 +14,17 @@ void configSetDefaults(DigiConfig &cfg) {
   cfg = DigiConfig();
 }
 
+void configDeFabricaConAcceso(DigiConfig &cfg) {
+  DigiConfig n;
+  memcpy(n.callsign, cfg.callsign, sizeof(n.callsign));
+  memcpy(n.managers, cfg.managers, sizeof(n.managers));
+  n.remoteEnabled = cfg.remoteEnabled;
+#ifdef CON_IGATE
+  memcpy(n.webClave, cfg.webClave, sizeof(n.webClave));
+#endif
+  cfg = n;
+}
+
 // ★ INDICATIVO: LA MISMA VARA QUE YA USA LA RADIO (2026-09-15).
 // Antes esto era una comprobacion floja (3..15 caracteres, y aceptaba espacios),
 // asi que se podia guardar un indicativo que NO se puede representar en AX.25:
@@ -33,15 +44,9 @@ static bool validCallsign(const char *s) { return ax25ValidAddress(s); }
 // APRS viaja en 7 bits. Un comentario, un estado, un nombre de objeto o un
 // boletin con una letra acentuada, una enie o un caracter de control rompe la
 // trama en cuanto pasa por un iGate o por un cliente que no sea tolerante.
-// Se sustituye el byte malo por '.' (no se borra): asi el texto conserva su
-// longitud, el operador VE en el configurador que habia algo raro, y la trama
-// sale siempre legal. El byte 0 no puede llegar aqui: el JSON ya corta la cadena.
+// El byte 0 no puede llegar aqui: el JSON ya corta la cadena.
 static void keepPrintableAscii(char *s) {
-  if (s == nullptr) return;
-  for (; *s != '\0'; s++) {
-    const unsigned char c = (unsigned char)*s;
-    if (c < 0x20 || c > 0x7E) *s = '.';
-  }
+  if (s != nullptr) ax25SoloAscii(s);
 }
 
 // Boolean field merge: accept a real JSON true/false AND 0/1 (the CLI "set"
@@ -157,7 +162,142 @@ bool jsonSymbolTable(char c, char &out) {
 bool jsonSymbolCodeOk(char c) {
   return (unsigned char)c > 0x20 && (unsigned char)c < 0x7F;
 }
+#ifdef CON_IGATE
+// Texto que se guarda tal cual (una WiFi puede llevar acentos), sin caracteres de control.
+bool textoLimpio(const char *s, size_t max) {
+  if (strlen(s) >= max) return false;
+  for (; *s; s++)
+    if ((unsigned char)*s < 0x20 || *s == 0x7F) return false;
+  return true;
+}
+
+// Una red y su clave. Clave vacia = no se toca (el nodo no la ensena, asi que quien lee y vuelve
+// a guardar la manda vacia); "-" = red abierta. Al cambiar de red, la clave vieja se olvida.
+bool leeWifi(JsonVariantConst red, JsonVariantConst clave, char ssid[33], char pass[65]) {
+  if (red.is<const char *>()) {
+    const char *r = red | "";
+    if (!textoLimpio(r, 33)) return false;
+    if (strcmp(r, ssid) != 0) {
+      memset(ssid, 0, 33);
+      memset(pass, 0, 65);
+      strcpy(ssid, r);
+    }
+  }
+  if (clave.is<const char *>()) {
+    const char *c = clave | "";
+    if (!c[0]) return true;
+    const size_t n = strlen(c);
+    memset(pass, 0, 65);
+    if (strcmp(c, "-") == 0) return true;
+    if (n < 8 || !textoLimpio(c, 65)) return false;
+    strcpy(pass, c);
+  }
+  return true;
+}
+
+bool leeIgate(DigiConfig &next, JsonVariantConst in, String &errMsg) {
+  static const char *const textos[] = {"wifiSsid", "wifiPass", "wifiSsid2", "wifiPass2",
+                                       "aprsServer", "aprsFilter", "webClave"};
+  for (const char *k : textos) ignoraSiNoEsTexto(in[k], k);
+  if (!leeWifi(in["wifiSsid"], in["wifiPass"], next.wifiSsid, next.wifiPass) ||
+      !leeWifi(in["wifiSsid2"], in["wifiPass2"], next.wifiSsid2, next.wifiPass2)) {
+    errMsg = "WiFi: nombre de 32 como mucho y clave de 8 a 64 (o - si es abierta)";
+    return false;
+  }
+  if (in["aprsServer"].is<const char *>()) {
+    const char *s = in["aprsServer"] | "";
+    bool ok = s[0] && strlen(s) < sizeof(next.aprsServer);
+    for (const char *p = s; ok && *p; p++) ok = isalnum((unsigned char)*p) || *p == '.' || *p == '-';
+    if (!ok) {
+      errMsg = "aprsServer: un nombre como rotate.aprs2.net";
+      return false;
+    }
+    snprintf(next.aprsServer, sizeof(next.aprsServer), "%s", s);
+  }
+  ignoraSiNoEsEntero(in["aprsPort"], "aprsPort");
+  if (in["aprsPort"].is<int>()) {
+    const int v = in["aprsPort"];
+    if (v < 1 || v > 65535) {
+      errMsg = "aprsPort 1..65535";
+      return false;
+    }
+    next.aprsPort = (uint16_t)v;
+  }
+  if (in["aprsPasscode"].is<const char *>() || in["aprsPasscode"].is<int>()) {
+    char p[12];
+    if (in["aprsPasscode"].is<int>()) snprintf(p, sizeof(p), "%d", in["aprsPasscode"].as<int>());
+    else snprintf(p, sizeof(p), "%s", in["aprsPasscode"] | "");
+    if (strcmp(p, "-") == 0) {
+      next.aprsPasscode[0] = '\0';
+    } else if (p[0]) {   // vacio = no se toca, como las claves
+      bool ok = strlen(p) < sizeof(next.aprsPasscode);
+      for (const char *c = p; ok && *c; c++) ok = *c >= '0' && *c <= '9';
+      if (!ok) {
+        errMsg = "aprsPasscode: de 1 a 5 cifras";
+        return false;
+      }
+      snprintf(next.aprsPasscode, sizeof(next.aprsPasscode), "%s", p);
+    }
+  }
+  if (in["aprsFilter"].is<const char *>()) {
+    const char *f = in["aprsFilter"] | "";
+    if (strlen(f) >= sizeof(next.aprsFilter)) {
+      errMsg = "aprsFilter: 99 caracteres como mucho";
+      return false;
+    }
+    snprintf(next.aprsFilter, sizeof(next.aprsFilter), "%s", f);
+    keepPrintableAscii(next.aprsFilter);
+  }
+  struct { const char *k; bool *v; } const sn[] = {
+      {"igateOn", &next.igateOn},       {"igMsgRf", &next.igMsgRf},
+      {"igObjRf", &next.igObjRf},       {"igSoloInternet", &next.igSoloInternet},
+      {"igRespaldo", &next.igRespaldo}, {"igMeta", &next.igMeta}};
+  for (const auto &s : sn) {
+    *s.v = jsonBool(in[s.k], *s.v);
+    ignoraSiNoEncaja(in[s.k], s.k);
+  }
+  ignoraSiNoEsEntero(in["webModo"], "webModo");
+  if (in["webModo"].is<int>()) {
+    const int v = in["webModo"];
+    if (v < 0 || v > 2) {
+      errMsg = "webModo 0..2";
+      return false;
+    }
+    next.webModo = (uint8_t)v;
+  }
+  if (in["webClave"].is<const char *>()) {   // vacia = no se toca; "-" = que se invente otra
+    const char *c = in["webClave"] | "";
+    const size_t n = strlen(c);
+    bool ok = n >= 8 && n < sizeof(next.webClave);
+    for (const char *p = c; ok && *p; p++) ok = *p > 0x20 && *p < 0x7F;
+    if (strcmp(c, "-") == 0) {
+      next.webClave[0] = '\0';
+    } else if (ok) {
+      snprintf(next.webClave, sizeof(next.webClave), "%s", c);
+    } else if (n) {
+      errMsg = "webClave: de 8 a 32 letras o cifras, sin espacios ni acentos";
+      return false;
+    }
+  }
+  ignoraSiNoEsEntero(in["igOidaMin"], "igOidaMin");
+  if (in["igOidaMin"].is<int>()) {
+    const int v = in["igOidaMin"];
+    if (v < 10 || v > 240) {
+      errMsg = "igOidaMin 10..240";
+      return false;
+    }
+    next.igOidaMin = (uint8_t)v;
+  }
+  if (next.igateOn) next.trackerSleep = false;   // dormido no hay ni WiFi ni radio
+  return true;
+}
+#endif
 }  // namespace
+
+bool configEsSecreta(const char *k) {
+  return strcmp(k, "wifiPass") == 0 || strcmp(k, "wifiPass2") == 0 ||
+         strcmp(k, "aprsPasscode") == 0 || strcmp(k, "webClave") == 0;
+}
 
 bool configFromJson(DigiConfig &cfg, JsonVariantConst in, String &errMsg) {
   ignoraReset();   // ver "LO QUE SE IGNORA, SE DICE" arriba
@@ -169,7 +309,8 @@ bool configFromJson(DigiConfig &cfg, JsonVariantConst in, String &errMsg) {
   }
   // Merge onto the current config: a partial update (one key from the OLED
   // menu, CLI "set", remote "set") must NOT reset the other fields to defaults.
-  DigiConfig next = cfg;
+  static DigiConfig next;   // casi 1 KB, y la pila del bucle entera son 4: fuera de ella
+  next = cfg;
   char buf[64];
 
   // --- strings ---
@@ -233,6 +374,13 @@ bool configFromJson(DigiConfig &cfg, JsonVariantConst in, String &errMsg) {
   if (in["msgText"].is<const char *>()) {
     strncpy(next.msgText, in["msgText"] | "", sizeof(next.msgText) - 1);
     keepPrintableAscii(next.msgText);
+  }
+  ignoraSiNoEsEntero(in["commentEvery"], "commentEvery");
+  if (in["commentEvery"].is<int>()) {
+    int v = in["commentEvery"] | 1;
+    if (v < 1) v = 1;
+    if (v > 20) v = 20;
+    next.commentEvery = v;
   }
   ignoraSiNoEsEntero(in["msgRetries"], "msgRetries");
   if (in["msgRetries"].is<int>()) {
@@ -367,7 +515,7 @@ bool configFromJson(DigiConfig &cfg, JsonVariantConst in, String &errMsg) {
   }
   if (in["digiMode"].is<int>()) {
     int v = in["digiMode"] | 0;
-    if (v < 0 || v > 2) { errMsg = "digiMode 0..2"; return false; }
+    if (v < 0 || v > 3) { errMsg = "digiMode 0..3"; return false; }
     next.digiMode = v;
   }
   if (in["frequency"].is<long>()) {
@@ -647,6 +795,9 @@ bool configFromJson(DigiConfig &cfg, JsonVariantConst in, String &errMsg) {
   // "Ambos" (2) is an always-on digipeater: the timed sleep would stop the
   // repetition between beacons, so it is forced off in that mode.
   if (next.mode == 2) next.trackerSleep = false;
+#ifdef CON_IGATE
+  if (!leeIgate(next, in, errMsg)) return false;
+#endif
 
   // cross-field sanity
   if (next.sleepWakeMv <= next.sleepCutMv) {
@@ -687,6 +838,7 @@ void configToJson(const DigiConfig &cfg, JsonObject o) {
   o["pathTracker"] = cfg.pathTracker;
   o["pathBoth"] = cfg.pathBoth;
   o["comment"] = cfg.comment;
+  o["commentEvery"] = cfg.commentEvery;
   o["status"] = cfg.status;
   o["msgText"] = cfg.msgText;
   o["msgRetries"] = cfg.msgRetries;
@@ -758,4 +910,37 @@ void configToJson(const DigiConfig &cfg, JsonObject o) {
     p["symbol"] = ic;
   }
   o["queriesEnabled"] = cfg.queriesEnabled;
+#ifdef CON_IGATE
+  o["igateOn"] = cfg.igateOn;
+  o["wifiSsid"] = cfg.wifiSsid;
+  o["wifiSsid2"] = cfg.wifiSsid2;
+  // Se dice si estan puestas, no cuales son.
+  o["wifiPass"] = "";
+  o["wifiPass2"] = "";
+  o["aprsPasscode"] = "";
+  o["wifiPassPuesta"] = cfg.wifiPass[0] != '\0';
+  o["wifiPass2Puesta"] = cfg.wifiPass2[0] != '\0';
+  o["aprsPasscodePuesto"] = cfg.aprsPasscode[0] != '\0';
+  o["aprsServer"] = cfg.aprsServer;
+  o["aprsPort"] = cfg.aprsPort;
+  o["aprsFilter"] = cfg.aprsFilter;
+  o["igMsgRf"] = cfg.igMsgRf;
+  o["igObjRf"] = cfg.igObjRf;
+  o["igSoloInternet"] = cfg.igSoloInternet;
+  o["igRespaldo"] = cfg.igRespaldo;
+  o["igMeta"] = cfg.igMeta;
+  o["igOidaMin"] = cfg.igOidaMin;
+  o["webModo"] = cfg.webModo;
+  o["webClave"] = "";
+  o["webClavePuesta"] = cfg.webClave[0] != '\0';
+#endif
 }
+
+#ifdef CON_IGATE
+void configSecretosAJson(const DigiConfig &cfg, JsonObject o) {
+  o["wifiPass"] = cfg.wifiPass;
+  o["wifiPass2"] = cfg.wifiPass2;
+  o["aprsPasscode"] = cfg.aprsPasscode;
+  o["webClave"] = cfg.webClave;
+}
+#endif

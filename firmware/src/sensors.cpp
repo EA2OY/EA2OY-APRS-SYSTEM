@@ -4,6 +4,8 @@
 
 #include "sensors.h"
 
+#include "bateria.h"
+
 #include <Arduino.h>
 #include "diag.h"     // diagTrazaArranque(): el saludo del arranque no se cuela en modo TNC
 #include <Adafruit_AHTX0.h>
@@ -35,11 +37,17 @@
 // pantalla va por SPIM2 (que no comparte bloque con el I2C), asi que NO hace falta mover
 // nada, y mover el bus es un riesgo añadido que estamos descartando: el firmware no
 // arrancaba y este es el unico cambio que el banco de pruebas (que si arranca) no tiene.
+#ifdef PIN_SENS_SDA
+#define WIRE_SENSORES Wire1   // Heltec V3: los sensores van en su propio bus
+#else
 #define WIRE_SENSORES Wire
-#include <nrf.h>
+#endif
+#include "chip.h"
 // sd_temp_get(): la temperatura del chip se lee por el SoftDevice cuando esta arriba (TEMP
 // es un periferico suyo, ver readChipTempC). El porque, en ble_kiss.h.
+#ifndef PLACA_ESP32
 #include <nrf_soc.h>
+#endif
 
 #include "ble_kiss.h"  // bleSoftDeviceIsp(): quien manda hoy sobre el periferico TEMP
 
@@ -86,6 +94,9 @@ uint8_t readChipId(uint8_t addr) {
 // que se pone al arrancar `Bluefruit.begin()` y se quita en `bleShutdown()`), no el ajuste de
 // configuracion: entre que se pide encender y que arranca hay un trecho.
 float readChipTempC() {
+#ifdef PLACA_ESP32
+  return temperatureRead();   // muy aproximada en este chip
+#else
   if (bleSoftDeviceIsp()) {
     int32_t t = 0;
     if (sd_temp_get(&t) == 0) return (float)t * 0.25f;
@@ -100,6 +111,7 @@ float readChipTempC() {
   int32_t raw = (int32_t)NRF_TEMP->TEMP;
   NRF_TEMP->TASKS_STOP = 1;
   return (float)raw * 0.25f;
+#endif
 }
 
 void detectWx() {
@@ -135,8 +147,8 @@ void detectWx() {
       delete gBme;
       gBme = nullptr;
     } else if (id == kIdBme680) {
-      gBs6 = new Adafruit_BME680();
-      if (gBs6->begin(addr, &WIRE_SENSORES)) {
+      gBs6 = new Adafruit_BME680(&WIRE_SENSORES);   // el bus va en el CONSTRUCTOR
+      if (gBs6->begin(addr)) {
         gBs6->setTemperatureOversampling(BME680_OS_2X);
         gBs6->setHumidityOversampling(BME680_OS_2X);
         gBs6->setPressureOversampling(BME680_OS_4X);
@@ -200,7 +212,11 @@ void sensorsInit(SensorReadings &r) {
   // Los pines del bus los pone la VARIANTE de la placa (en el T-Echo, P0.26/P0.27:
   // PIN_WIRE_SDA/PIN_WIRE_SCL de variants/techo/variant.h). El comentario anterior decia
   // "P1.04/P0.11", que son los de la Faketec: era un resto de cuando este fichero era suyo.
+#ifdef PIN_SENS_SDA
+  WIRE_SENSORES.begin(PIN_SENS_SDA, PIN_SENS_SCL);
+#else
   WIRE_SENSORES.begin();
+#endif
 
   // Three passes with a short pause: some I2C modules need time after the rail
   // comes up, and a missed probe here would mean "no sensors" until reboot.
@@ -263,6 +279,7 @@ void sensorsRead(SensorReadings &r) {
     r.pressHpa = gBme->readPressure() / 100.0f;
     r.hum = gBme->readHumidity();
   } else if (gWx == WxChip::Bme680 && gBs6) {
+    r.tempC = r.pressHpa = r.hum = NAN;   // si no contesta, no valen las de antes
     if (gBs6->performReading()) {
       r.tempC = gBs6->temperature;
       r.pressHpa = gBs6->pressure / 100.0f;
@@ -277,7 +294,7 @@ void sensorsRead(SensorReadings &r) {
   // AHT20 (humidity, and temperature when there is no weather chip).
   if (gHasAht) {
     sensors_event_t humEv, tempEv;
-    gAht.getEvent(&humEv, &tempEv);
+    if (!gAht.getEvent(&humEv, &tempEv)) humEv.relative_humidity = tempEv.temperature = NAN;
     const bool wxHasHum = (gWx == WxChip::Bme280) || (gWx == WxChip::Bme680);
     if (!wxHasHum) r.hum = humEv.relative_humidity;  // AHT20 is the humidity source
     if (gWx == WxChip::None) r.tempC = tempEv.temperature;
@@ -285,6 +302,7 @@ void sensorsRead(SensorReadings &r) {
     r.hum = 0.0f;  // BMP280 has no humidity
   }
   if (gWx != WxChip::Bme680) r.gasKohm = 0.0f;  // air quality only from BME680
+  sensorsValida(r);
 
   // ★★★ BATERIA: P0.04 (AIN2), NO P0.31 — CORREGIDO (2026-09-14) ★★★
   //
@@ -302,16 +320,14 @@ void sensorsRead(SensorReadings &r) {
   //      la pantalla no puede subir a 3,3 V (medido: PIN_CNF correcto, salida de alta
   //      corriente, y el pin clavado en 0) -> **la pantalla se queda sin reloj**.
   //
-  // Se deja configurable por si alguna placa vuelve a necesitar AIN7, pero el valor por
-  // defecto es el que dice el hardware de esta placa.
-#ifndef BATTERY_ADC_PIN
-#define BATTERY_ADC_PIN 4        // P0.04 = AIN2 (T-Echo / T-Echo Plus)
-#endif
-  // 10-bit, internal ref gain 1/5 -> 0..3.0 V, divider factor 2.0 (N-01)
+  // ★ Y DESDE ENTONCES HASTA EL b164 LA FAKETEC LEIA TAMBIEN P0.04, que alli no es la bateria
+  //   (2026-12-25): tension falsa en pantalla, baliza y `bat`. El dormir no: lee en power.cpp.
+  //   El pin lo dice ahora el fichero de pines de cada placa.
+  // Internal ref gain 1/5 -> 0..3.0 V, divider factor 2.0 (N-01). Ver bateria.h.
+#ifndef PLACA_ESP32
   analogReference(AR_INTERNAL_3_0);
-  uint32_t sum = 0;
-  for (int i = 0; i < 8; i++) sum += analogRead(BATTERY_ADC_PIN);
-  r.vbatDivV = (float)(sum / 8) / 1023.0f * 3.0f * 2.0f;
+#endif
+  r.vbatDivV = bateriaLeeMv(PIN_BATTERY_ADC, BATTERY_DIVIDER) / 1000.0f;
 
   if (gHasIna && gIna) {
     r.inaBusV = gIna->getBusVoltage_V();

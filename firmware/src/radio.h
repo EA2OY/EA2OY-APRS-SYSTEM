@@ -82,6 +82,13 @@ int16_t radioSendFrame(const uint8_t *data, size_t len);
 
 // LoRa CAD (listen before talk): RADIOLIB_CHANNEL_FREE when the channel is free.
 int16_t radioScanChannel();
+// Esta entrando un paquete en este momento / esperar (con tope) a que acabe.
+bool radioRecibiendo();
+void radioEsperaRecepcion(uint32_t topeMs);
+
+// Pone en la radio, EN MARCHA, la frecuencia/ancho/SF/CR de cfg (los cambios a prueba del
+// control remoto; el `set` por cable sigue necesitando reiniciar). false = la radio no quiso.
+bool radioApplyModem(const DigiConfig &cfg);
 
 // Put the radio back into RX (after CAD aborts or manual standby).
 void radioRestartRx();

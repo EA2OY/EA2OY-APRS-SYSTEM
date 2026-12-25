@@ -52,6 +52,7 @@
 
 #include "button.h"
 
+#include "chip.h"
 #include "pins_board.h"   // PIN_BTN_TOUCH solo existe en el T-Echo (pins_techo.h)
 
 // ===========================================================================
@@ -154,7 +155,7 @@ struct Buzon {
 Buzon gFisico;   // boton de placa P1.10
 Buzon gToque;    // pastilla capacitiva P0.11
 
-inline void buzonMete(Buzon &b, bool nivel, uint32_t ms) {
+inline void ISR_RAM buzonMete(Buzon &b, bool nivel, uint32_t ms) {
   if (nivel == b.ultimo) return;                 // sin cambio: nada que guardar
   const uint8_t sig = (uint8_t)((b.cabeza + 1) % kBuzonMax);
   if (sig == b.cola) { b.perdidos++; return; }   // lleno (no deberia pasar)
@@ -290,7 +291,7 @@ inline void encola(ButtonEvent ev) {
 }
 
 // ---- ISRs: lo unico que hacen es guardar el nivel con su hora ----
-void isrFisico() { buzonMete(gFisico, digitalRead(BUTTON_PIN) == kBtnActivo, millis()); }
+void ISR_RAM isrFisico() { buzonMete(gFisico, digitalRead(BUTTON_PIN) == kBtnActivo, millis()); }
 #if defined(PIN_BTN_TOUCH)
 void isrToque() { buzonMete(gToque, digitalRead(PIN_BTN_TOUCH) == kToqueActivo, millis()); }
 #endif

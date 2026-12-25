@@ -5,11 +5,13 @@
 // (even n as k/8, odd n as k/16). License: GPL-3.0
 
 #include "power.h"
+#include "igate.h"
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <SPI.h>
-#include <nrf.h>
+#include "chip.h"
+#include "placa_esp32.h"
 
 // OJO: el pin del ADC de bateria NO se toma de aqui, sino de POWER_BATTERY_ADC_PIN (mas
 // abajo, junto a powerReadMv): en el T-Echo el PIN_BATTERY_ADC de pins_techo.h apunta al
@@ -17,18 +19,24 @@
 // que si son correctos en las dos placas.
 #include "pins_board.h"   // BATTERY_LPCOMP_AIN y BATTERY_DIVIDER segun la placa
 #include "aprs.h"
+#include "bateria.h"
 #include "ble_kiss.h"   // bleShutdown(): el SoftDevice TIENE que estar abajo para dormir
 #include "display.h"
 #include "flog.h"
+#include "perro.h"
 #include "gps.h"
 #include "radio.h"
 #include "tnc.h"
 
+#ifndef PLACA_ESP32
 // Defined in variants/faketec/variant.cpp (button low-level SENSE wake).
 void variant_shutdown();
+#endif
 
 namespace {
+#ifndef PLACA_ESP32
 volatile bool gRtcWake = false;
+#endif
 uint8_t gLowCount = 0;  // consecutive low-battery readings (diagnostics)
 
 // How long the final "going to sleep" popup stays on screen before System OFF
@@ -82,11 +90,15 @@ constexpr uint32_t kLowReadIntervalMs = 20000;
 // sleep on the RTC for this long (microamps) and retry after the reboot.
 constexpr uint32_t kLpcompFallbackSecs = 900;  // 15 min
 
+#ifndef PLACA_ESP32   // en el ESP32 duerme y despierta placa_esp32.cpp
 // RTC2 timed sleep in blocks of max 500 s, then a clean reboot (System OFF
 // cannot be woken by a timer). The board must already be quiet.
 void rtcSleepBlocks(uint32_t secs) {
   uint32_t remaining = secs;
   while (remaining > 0) {
+    // El vigilante solo se PARA mientras se duerme, no vuelve a cero: los ratitos despierto
+    // se suman, y en un sueno de horas acabarian llegando a los 120 s.
+    perroCome();
     uint32_t block = remaining > 500 ? 500 : remaining;
     NRF_RTC2->TASKS_STOP = 1;
     NRF_RTC2->TASKS_CLEAR = 1;
@@ -173,6 +185,8 @@ bool armLpcompWake(uint16_t wakeMv) {
 // (mirrors NavaTastic cpuDeepSleep): GPS MOSFET off + UART released (not ending
 // Serial1 causes wake problems on ProMicro), radio sleep over SPI before
 // SPI.end(), OLED off while I2C is still alive, then buses/Serial and rail.
+#endif  // PLACA_ESP32
+
 void quiesceForSleep() {
   // ★★ EL BLUETOOTH SE APAGA AQUI, Y ES LO PRIMERO (2026-09-17) ★★
   //   Aqui iba `bleShutdown()` y se quito el 2026-09-13, cuando el Bluetooth salio de la
@@ -185,11 +199,20 @@ void quiesceForSleep() {
   //        stack de Bluetooth y sus tasks de FreeRTOS por medio, ese sueno no seria tranquilo.
   //   Se llama siempre, tambien cuando el Bluetooth nunca arranco: la funcion se sale sola.
   bleShutdown();
+#ifdef CON_IGATE
+  igateEsperaEnvios(2000);   // que el aviso de despedida llegue a Internet
+#endif
   gpsPower(false);
+#ifndef PLACA_ESP32
   pinMode(PIN_GPS_EN, OUTPUT);
   digitalWrite(PIN_GPS_EN, LOW);
+#endif
   radioShutdown();
   displaySleep();
+#ifdef PLACA_ESP32
+  placaCallaPerifericos();   // antes de soltar el I2C: el T-Beam corta la corriente por el
+  Serial.flush();
+#else
   Wire.end();
   SPI.end();
   if (Serial1) Serial1.end();  // required for a reliable wake on nRF52 (N-03)
@@ -197,6 +220,7 @@ void quiesceForSleep() {
   if (Serial) Serial.end();
   digitalWrite(LED_BUILTIN, LOW);
   digitalWrite(PIN_3V3_EN, LOW);
+#endif
 }
 
 // Set by powerInit() when GPREGRET2 says the last shutdown was a protection
@@ -221,6 +245,9 @@ void announceOnline(const DigiConfig &cfg) {
 }  // namespace
 
 void powerInit() {
+#ifdef PLACA_ESP32
+  gWokeFromSleep = placaArranca();   // si aun no hay bateria, se vuelve a dormir y no regresa
+#else
   // Power-fail comparator @2.2 V: last-resort hardware protection (N-03).
   NRF_POWER->POFCON = (POWER_POFCON_THRESHOLD_V22 << POWER_POFCON_THRESHOLD_Pos) |
                       (POWER_POFCON_POF_Enabled << POWER_POFCON_POF_Pos);
@@ -229,10 +256,15 @@ void powerInit() {
   // GPREGRET2 survives System OFF and resets: 0xA5 means "slept for battery".
   gWokeFromSleep = (NRF_POWER->GPREGRET2 == 0xA5u);
   NRF_POWER->GPREGRET2 = 0;
+#endif
 }
 
 bool powerUsbPresent() {
+#ifdef PLACA_ESP32
+  return placaConCorriente();
+#else
   return (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0;
+#endif
 }
 
 // ★★★ DE QUE PIN SE LEE LA BATERIA, POR PLACA (2026-09-15, arreglo de la auditoria G6) ★★★
@@ -256,19 +288,18 @@ bool powerUsbPresent() {
 #if defined(FAKETEC_BOARD_TECHO)
 // T-Echo / T-Echo Plus: P0.04 = AIN2. P0.31 es el SCK del panel (no la bateria).
 #define POWER_BATTERY_ADC_PIN 4
+#elif defined(PLACA_ESP32)
+#define POWER_BATTERY_ADC_PIN PIN_BATTERY_ADC
 #else
 // Faketec / ProMicro: P0.31 = AIN7 (el valor de siempre, sin cambios).
 #define POWER_BATTERY_ADC_PIN 31
 #endif
 
 uint16_t powerReadMv() {
-  uint32_t sum = 0;
   // Pin del ADC segun la PLACA (ver la nota de arriba): Faketec P0.31 (AIN7) / T-Echo
-  // P0.04 (AIN2). Se lee 8 veces y se promedia: el divisor es de 2x1M y con radiofrecuencia
+  // P0.04 (AIN2). Se lee varias veces y se promedia (bateria.h): el divisor es de 2x1M y con radiofrecuencia
   // cerca una sola lectura puede salir falsa.
-  for (int i = 0; i < 8; i++) sum += analogRead(POWER_BATTERY_ADC_PIN);  // 10-bit, 0..3.0 V
-  // raw/1023 * 3000 mV * 2.0 (divisor 1/2 en las tres placas)
-  float raw = (float)(sum / 8) / 1023.0f * 3000.0f * BATTERY_DIVIDER;
+  const float raw = bateriaLeeMv(POWER_BATTERY_ADC_PIN, BATTERY_DIVIDER);
   // Light IIR (alpha 0.5, NavaTastic style) so a TX sag cannot fake a low
   // reading; telemetry still reports the raw value from the sensors cache.
   static float ema = 0.0f;
@@ -425,10 +456,15 @@ void powerSleepNow(const DigiConfig &cfg) {
     aprsSendBannerBeacon(cfg, "DURMIENDO HASTA EL SOL");
   }
   gWokeFromSleep = false;
-  NRF_POWER->GPREGRET2 = 0xA5u;
 
   // 1) Quiet all peripherals (GPS off, radio sleep, buses closed, rail down)
   quiesceForSleep();
+#ifdef PLACA_ESP32
+  placaDuermeBateria((uint16_t)cfg.sleepWakeMv);
+#else
+  // DESPUES de apagar el Bluetooth (2026-12-24): con el SoftDevice arriba POWER es suyo, y
+  // escribirlo aqui reiniciaba el nodo en vez de dormirlo, justo con la bateria agotada.
+  NRF_POWER->GPREGRET2 = 0xA5u;
 
   // 2) Button wake (SENSE low on P1.00)
   variant_shutdown();
@@ -459,6 +495,7 @@ void powerSleepNow(const DigiConfig &cfg) {
   while (1) {
     delay(1000);
   }
+#endif
 }
 
 void powerSleepTimed(const DigiConfig &cfg, uint32_t secs) {
@@ -470,12 +507,16 @@ void powerSleepTimed(const DigiConfig &cfg, uint32_t secs) {
 
   // 2) RTC2 blocks, then reboot (NavaTastic storm pattern: System OFF cannot be
   //    woken by a timer).
+#ifdef PLACA_ESP32
+  placaDuermeSegundos(secs);
+#else
   rtcSleepBlocks(secs);
 
   NVIC_SystemReset();
   while (1) {
     delay(1000);
   }
+#endif
 }
 
 // ===========================================================================
@@ -527,6 +568,9 @@ void powerShutdownNow(const DigiConfig &cfg) {
 
   // 2) Callar todos los perifericos (GPS fuera, radio a dormir, buses cerrados, riel abajo).
   quiesceForSleep();
+#ifdef PLACA_ESP32
+  placaApaga();
+#else
 
   // 3) Boton fisico como entrada con pull-up y SIN SENSE (igual que el dormir): en System OFF
   //    los pines conservan su estado, y un pin flotante puede dar corriente.
@@ -543,4 +587,5 @@ void powerShutdownNow(const DigiConfig &cfg) {
   while (1) {
     delay(1000);
   }
+#endif
 }

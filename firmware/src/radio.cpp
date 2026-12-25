@@ -15,22 +15,52 @@
 //   - LilyGO T-Echo / Plus -> pins_techo.h   (SX1262; NO tiene RXEN: usa el DIO2 interno)
 // El resto de este fichero no cambia: solo cambian los numeros de pin.
 #include "pins_board.h"
+#include "chip.h"
+#include "perro.h"
 #include "tnc.h"
 
 namespace {
 
+#ifdef RADIO_SX1278
+// Las placas de LilyGO con SX1278: los mismos nombres que usa el resto del fichero.
+class RadioPlaca : public SX1278 {
+ public:
+  explicit RadioPlaca(Module *mod) : SX1278(mod) {}
+  float rssiPaquete() { return getRSSI(true, true); }
+  int16_t escucha() { return startReceive(); }
+};
+constexpr int kPinAviso = SX127X_DIO0;   // sube con paquete recibido y con fin de escucha
+// Este chip da de 2 a 17 dBm, o 20. No hay 18 ni 19.
+int8_t potenciaValida(int8_t p) { return p >= 20 ? 20 : (p > 17 ? 17 : p); }
+#else
+constexpr int kPinAviso = SX126X_DIO1;
+int8_t potenciaValida(int8_t p) { return p; }
+
 // SX1262 subclass exposing the protected register write so the undocumented
 // Heltec/Semtech RX sensitivity patch (bit 0 of 0x8B5, via Meshtastic
 // #9571/#9777) can be applied and re-applied after internal calibrations.
-class SX1262Ex : public SX1262 {
+class RadioPlaca : public SX1262 {
  public:
-  explicit SX1262Ex(Module *mod) : SX1262(mod) {}
+  explicit RadioPlaca(Module *mod) : SX1262(mod) {}
   int16_t writeReg8(uint16_t addr, uint8_t value) {
     return writeRegister(addr, &value, 1);
   }
+  // Senal del ultimo paquete, la que de verdad ha llegado a la antena (RssiPkt, el PRIMER
+  // byte de GetPacketStatus). El getRSSI(true) de RadioLib 7.7.1 da el TERCERO, la senal
+  // estimada tras el filtro LoRa: con estaciones debiles se clavaba en -127,5 dBm cuando
+  // llegaban a unos -110. Corregido por ellos en la 8.0.0 (RadioLib #1913).
+  float rssiPaquete() { return -0.5f * (float)((getPacketStatus() >> 16) & 0xFFu); }
+  // Recepcion continua, apuntando ademas cuando empieza un preambulo: ver radioRecibiendo().
+  // DIO1 sigue avisando solo del paquete entero.
+  int16_t escucha() {
+    return startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF,
+                        RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED),
+                        RADIOLIB_IRQ_RX_DEFAULT_MASK, 0);
+  }
 };
+#endif
 
-SX1262Ex *gRadio = nullptr;
+RadioPlaca *gRadio = nullptr;
 int gLastErr = 0;
 bool gReady = false;
 bool gRxLog = false;
@@ -45,6 +75,30 @@ uint32_t gCrcErrCount = 0;
 volatile bool gRxFlag = false;
 volatile bool gTxBusy = false;
 
+// Un paquete que ya estaba recibido justo cuando ibamos a escuchar el canal o a
+// transmitir: se lee EN ESE MOMENTO (la escucha borra el buffer de la radio) y lo
+// entrega radioLoop(). Antes se perdia.
+uint8_t gGuardado[255];
+size_t gGuardadoLen = 0;
+float gGuardadoRssi = 0.0f, gGuardadoSnr = 0.0f;
+
+// Parametros LoRa puestos AHORA MISMO en la radio (no los de la configuracion: un
+// `set` por cable no los cambia hasta reiniciar, y un cambio a prueba si).
+struct Modem {
+  float freqMHz = 433.775f;
+  float bwKhz = 125.0f;
+  uint8_t sf = 12;
+  uint8_t cr = 5;
+};
+Modem gModem;
+
+// Recuperacion de la radio (ver radioLoop): fallos seguidos y proximo reintento.
+uint8_t gFallos = 0;
+bool gApagada = false;          // radioShutdown(): apagada a proposito, no se recupera
+uint32_t gReintentoMs = 0;
+uint32_t gEsperaReintentoMs = 60000;
+bool arrancaRadio();
+
 RadioRxCallback gRxCb = nullptr;
 
 uint32_t gLedUntilMs = 0;
@@ -58,19 +112,18 @@ constexpr uint8_t kMaxPacketLen = 255;
 
 uint32_t gLastBeatMs = 0;
 uint32_t gLastAgcMs = 0;
-float gFreqMHz = 433.775f;
 
-void onDio1() {
+void ISR_RAM onDio1() {
   if (!gTxBusy) gRxFlag = true;
 }
 
 void ledPulse(uint32_t ms) {
   gLedUntilMs = millis() + ms;
-  digitalWrite(LED_BUILTIN, HIGH);
+  digitalWrite(LED_BUILTIN, LED_ENCENDIDO);
 }
 
 void ledUpdate() {
-  digitalWrite(LED_BUILTIN, (int32_t)(millis() - gLedUntilMs) < 0 ? HIGH : LOW);
+  digitalWrite(LED_BUILTIN, (int32_t)(millis() - gLedUntilMs) < 0 ? LED_ENCENDIDO : !LED_ENCENDIDO);
 }
 
 void printRxLog(size_t len) {
@@ -83,24 +136,47 @@ void printRxLog(size_t len) {
   Serial.println(F("}"));
 }
 
-void handleRx() {
-  uint8_t buf[kMaxPacketLen];
-  size_t len = (size_t)gRadio->getPacketLength();
-  if (len > sizeof(buf)) len = sizeof(buf);
+// Saca de la radio el paquete recibido. true = hay paquete bueno en buf.
+bool leePaquete(uint8_t *buf, size_t max, size_t &len) {
+  len = (size_t)gRadio->getPacketLength();
+  if (len > max) len = max;
   int16_t st = gRadio->readData(buf, len);
   if (st == RADIOLIB_ERR_NONE) {
     gRxCount = (gRxCount + 1) % kCounterWrap;
-    gLastRssi = gRadio->getRSSI(true);
+    gLastRssi = gRadio->rssiPaquete();
     gLastSnr = gRadio->getSNR();
     gLastFreqErr = gRadio->getFrequencyError();
     ledPulse(40);
+    return true;
+  }
+  if (st == RADIOLIB_ERR_CRC_MISMATCH) {
+    gCrcErrCount = (gCrcErrCount + 1) % kCounterWrap;
+    if (gRxLog && !tncActive()) Serial.println(F("{\"radio\":\"crc\"}"));
+  }
+  return false;
+}
+
+// Si hay un paquete esperando, se guarda antes de que la escucha o la transmision lo
+// borren. Solo cabe uno: entre dos vueltas del bucle no llega mas (SF12 tarda segundos).
+void guardaPendiente() {
+  if (!gRxFlag) return;
+  gRxFlag = false;
+  if (gGuardadoLen != 0) return;
+  size_t len = 0;
+  if (!leePaquete(gGuardado, sizeof(gGuardado), len)) return;
+  gGuardadoLen = len;
+  gGuardadoRssi = gLastRssi;
+  gGuardadoSnr = gLastSnr;
+}
+
+void handleRx() {
+  static uint8_t buf[kMaxPacketLen];   // fuera de la pila: solo hay 4 KB y de aqui cuelga todo
+  size_t len = 0;
+  if (leePaquete(buf, sizeof(buf), len)) {
     if (gRxCb) gRxCb(buf, len, gLastRssi, gLastSnr);
     // The RX log is a text line nobody asked for: it must not land in the middle
     // of a TNC/KISS session (the app would see it as garbage between frames).
     if (gRxLog && !tncActive()) printRxLog(len);
-  } else if (st == RADIOLIB_ERR_CRC_MISMATCH) {
-    gCrcErrCount = (gCrcErrCount + 1) % kCounterWrap;
-    if (gRxLog && !tncActive()) Serial.println(F("{\"radio\":\"crc\"}"));
   }
 }
 
@@ -123,18 +199,23 @@ int16_t radioSendFrame(const uint8_t *data, size_t len) {
   //   "The transmitter interferes with the touch button"), asi que la capa del boton
   //   descarta cualquier toque cuyo flanco caiga aqui dentro: eso es un toque FANTASMA,
   //   no un dedo. El fisico no se toca: si el operador pulsa, es el.
+  perroCome();   // una transmision puede tardar casi 10 s (y ~45 s si la radio falla)
+  guardaPendiente();
   const uint32_t txInicioMs = millis();
   gTxBusy = true;
   int16_t st = gRadio->transmit(data, len);
   gTxBusy = false;
   buttonNoteRadioTx(txInicioMs, millis());
-  gRadio->startReceive();
+  gRadio->escucha();
+  perroCome();
   if (st == RADIOLIB_ERR_NONE) {
+    gFallos = 0;
     gTxCount = (gTxCount + 1) % kCounterWrap;
     gLastSentMs = millis();
     ledPulse(150);
   } else {
     gLastErr = st;
+    if (gFallos < 255) gFallos++;
   }
   return st;
 }
@@ -147,26 +228,61 @@ bool radioSetup(const DigiConfig &cfg) {
   delay(10);
 #endif
 
+#ifdef PLACA_ESP32
+  SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI);   // el CS lo mueve RadioLib
+#else
   SPI.begin();  // variant pins (P0.02/P1.15/P1.11)
 
+#endif
+  gModem.freqMHz = (float)cfg.frequencyHz / 1000000.0f;
+  gModem.bwKhz = cfg.signalBandwidthKhz;
+  gModem.sf = cfg.spreadingFactor;
+  gModem.cr = cfg.codingRate4;
+  gPowerDbm = cfg.powerDbm;
+  gApagada = false;
+  gReintentoMs = millis() + gEsperaReintentoMs;
+  return arrancaRadio();
+}
+
+namespace {
+
+// Arranque de la radio con los parametros de gModem/gPowerDbm. Lo usan radioSetup() y
+// la recuperacion de radioLoop().
+bool arrancaRadio() {
+#ifdef RADIO_SX1278
+  static Module module(SX127X_CS, SX127X_DIO0, SX127X_RESET, SX127X_DIO1);
+#else
   static Module module(SX126X_CS, SX126X_DIO1, SX126X_RESET, SX126X_BUSY);
-  static SX1262Ex radio(&module);
+#endif
+  static RadioPlaca radio(&module);
   gRadio = &radio;
 
   pinMode(LED_BUILTIN, OUTPUT);
-  digitalWrite(LED_BUILTIN, LOW);
+  digitalWrite(LED_BUILTIN, !LED_ENCENDIDO);
 
-  float freqMHz = (float)cfg.frequencyHz / 1000000.0f;
-  gFreqMHz = freqMHz;
-  int8_t power = (int8_t)cfg.powerDbm;
+  gReady = false;
+  gRxFlag = false;
+  const float freqMHz = gModem.freqMHz;
+  const int8_t power = potenciaValida((int8_t)gPowerDbm);
 
+#ifdef RADIO_SX1278
+  int16_t st = radio.begin(freqMHz, gModem.bwKhz, gModem.sf, gModem.cr,
+                           RADIOLIB_SX127X_SYNC_WORD, power, 8, 0);
+  if (st != RADIOLIB_ERR_NONE) {
+    gLastErr = st;
+    return false;
+  }
+  radio.setDio0Action(onDio1, RISING);
+  radio.setCRC(true);
+  radio.setCurrentLimit(140);          // mA
+#else
   // TCXO 1.8 V first; XTAL retry if the module has no TCXO (N-02 TCXO_OPTIONAL)
-  int16_t st = radio.begin(freqMHz, cfg.signalBandwidthKhz, cfg.spreadingFactor,
-                           cfg.codingRate4, RADIOLIB_SX126X_SYNC_WORD_PRIVATE,
+  int16_t st = radio.begin(freqMHz, gModem.bwKhz, gModem.sf,
+                           gModem.cr, RADIOLIB_SX126X_SYNC_WORD_PRIVATE,
                            power, 8, SX126X_DIO3_TCXO_VOLTAGE, false);
   if (st != RADIOLIB_ERR_NONE) {
-    st = radio.begin(freqMHz, cfg.signalBandwidthKhz, cfg.spreadingFactor,
-                     cfg.codingRate4, RADIOLIB_SX126X_SYNC_WORD_PRIVATE,
+    st = radio.begin(freqMHz, gModem.bwKhz, gModem.sf,
+                     gModem.cr, RADIOLIB_SX126X_SYNC_WORD_PRIVATE,
                      power, 8, 0.0f, false);
   }
   if (st != RADIOLIB_ERR_NONE) {
@@ -183,7 +299,6 @@ bool radioSetup(const DigiConfig &cfg) {
   // module / antenna first.
   radio.setCurrentLimit(140);          // mA
   radio.setRxBoostedGainMode(true);    // SX1262 RX sensitivity
-  gPowerDbm = (uint8_t)power;          // remember what was applied (status)
   radio.setDio2AsRfSwitch(true);   // conmutacion TX/RX interna (DIO2)
   // HT-RA62: P0.17 = RXEN = enable del camino RX/LNA (RadioLib lo sube en RX y
   // lo baja en TX/idle). E22P: RADIOLIB_NC (usa su pin de alimentacion).
@@ -197,16 +312,43 @@ bool radioSetup(const DigiConfig &cfg) {
     Serial.print("radio: 0x8B5 RX patch ");
     Serial.println(patchSt == RADIOLIB_ERR_NONE ? "applied" : "FAILED");
   }
+#endif
 
-  radio.startReceive();
+  radio.escucha();
+  gFallos = 0;
   gReady = true;
   return true;
 }
 
+}  // namespace
+
 void radioLoop() {
+  uint32_t now = millis();
+
+  // ★ LA RADIO SE RECUPERA SOLA (antes, si fallaba al arrancar, el nodo se quedaba sordo y
+  //   mudo hasta que alguien lo reiniciara). Se vuelve a intentar si no arranco, o si ha
+  //   fallado tres veces seguidas al escuchar/transmitir. La espera se dobla hasta 16 min.
+  //   ★ EN LOS T-ECHO NO: si el arranque de la radio falla, RadioLib suelta el bus SPI, que
+  //     alli lo comparte la pantalla de tinta, y volver a pedirlo la dejaria muerta.
+#ifndef FAKETEC_BOARD_TECHO
+  if (!gApagada && (!gReady || gFallos >= 3) && (int32_t)(now - gReintentoMs) >= 0) {
+    const bool ok = arrancaRadio();
+    gEsperaReintentoMs = ok ? 60000 : (gEsperaReintentoMs < 960000 ? gEsperaReintentoMs * 2
+                                                                    : gEsperaReintentoMs);
+    now = millis();
+    gReintentoMs = now + gEsperaReintentoMs;
+  }
+#endif
   if (!gReady) return;
 
-  uint32_t now = millis();
+  if (gGuardadoLen != 0) {
+    static uint8_t buf[kMaxPacketLen];
+    const size_t len = gGuardadoLen;
+    memcpy(buf, gGuardado, len);
+    gGuardadoLen = 0;   // antes de entregar: al atenderlo se puede transmitir y guardar otro
+    if (gRxCb) gRxCb(buf, len, gGuardadoRssi, gGuardadoSnr);
+    if (gRxLog && !tncActive()) printRxLog(len);
+  }
 
   // NOTE: here went the periodic raw TX test (doTestTx, "RADIOBLINK"). radioLoop()
   // no longer transmits anything by itself: it only services RX, the AGC reset and
@@ -218,7 +360,7 @@ void radioLoop() {
   }
 
   // Periodic AGC reset so the 0x8B5 RX patch survives internal calibrations
-  if (now - gLastAgcMs >= kAgcResetMs) {
+  if (now - gLastAgcMs >= kAgcResetMs && !radioRecibiendo()) {
     gLastAgcMs = now;
     radioAgcReset();
   }
@@ -244,6 +386,10 @@ const char *radioState() {
 const char *radioModuleName() {
 #ifdef FAKETEC_RADIO_E22P
   return "E22P-433M30S";
+#elif defined(RADIO_SX1278)
+  return "SX1278";
+#elif defined(PLACA_HELTEC_V3)
+  return "SX1262";
 #else
   return "HT-RA62 (SX1262)";
 #endif
@@ -257,6 +403,12 @@ const char *boardName() {
   return "T-Echo";
 #elif defined(FAKETEC_RADIO_E22P)
   return "Faketec E22P";
+#elif defined(PLACA_LORA32_V21)
+  return "LoRa32 V2.1";
+#elif defined(PLACA_HELTEC_V3)
+  return "Heltec V3";
+#elif defined(PLACA_TBEAM)
+  return "T-Beam";
 #else
   return "Faketec HT-RA62";
 #endif
@@ -277,6 +429,7 @@ void radioSetMuted(bool muted) { gMuted = muted; }
 bool radioMuted() { return gMuted; }
 
 void radioShutdown() {
+  gApagada = true;
 #ifdef FAKETEC_RADIO_E22P
   // E22P (N-02): first put the module to sleep over SPI (if it is up), then cut
   // its power with P0.17 LOW. The pin is forced LOW even when the radio never
@@ -284,6 +437,8 @@ void radioShutdown() {
   if (gReady && gRadio) gRadio->sleep(true);  // keepConfig (N-02)
   pinMode(RADIO_POWER_ENABLE_PIN, OUTPUT);
   digitalWrite(RADIO_POWER_ENABLE_PIN, LOW);
+#elif defined(RADIO_SX1278)
+  if (gReady && gRadio) gRadio->sleep();
 #else
   // HT-RA62 (N-02): no power pin; the module sleeps via SPI (radio.sleep()).
   if (gReady && gRadio) gRadio->sleep(true);  // keepConfig (N-02)
@@ -294,22 +449,127 @@ void radioShutdown() {
 
 void radioApplyPower(uint8_t dbm) {
   if (!gReady || !gRadio) return;
-  gRadio->setOutputPower((int8_t)dbm);
-  gPowerDbm = dbm;
+  gPowerDbm = (uint8_t)potenciaValida((int8_t)dbm);
+  gRadio->setOutputPower((int8_t)gPowerDbm);
+#ifdef RADIO_SX1278
+  gRadio->escucha();   // este chip deja de escuchar al cambiarla
+#endif
 }
 
 uint8_t radioPowerDbm() { return gPowerDbm; }
 
 void radioSetRxCallback(RadioRxCallback cb) { gRxCb = cb; }
 
+bool radioApplyModem(const DigiConfig &cfg) {
+  if (!gReady || !gRadio) return false;
+  Modem m;
+  m.freqMHz = (float)cfg.frequencyHz / 1000000.0f;
+  m.bwKhz = cfg.signalBandwidthKhz;
+  m.sf = cfg.spreadingFactor;
+  m.cr = cfg.codingRate4;
+  guardaPendiente();
+  gTxBusy = true;
+  gRadio->standby();
+  int16_t st = gRadio->setFrequency(m.freqMHz);
+  if (st == RADIOLIB_ERR_NONE) st = gRadio->setBandwidth(m.bwKhz);
+  if (st == RADIOLIB_ERR_NONE) st = gRadio->setSpreadingFactor(m.sf);
+  if (st == RADIOLIB_ERR_NONE) st = gRadio->setCodingRate(m.cr);
+  // Aunque falle se apunta lo pedido: la recuperacion de radioLoop() arranca con esto.
+  gModem = m;
+  gRadio->escucha();
+  gTxBusy = false;
+  if (st != RADIOLIB_ERR_NONE) {
+    gLastErr = st;
+    gFallos = 3;
+  }
+  return st == RADIOLIB_ERR_NONE;
+}
+
+// Escucha del canal antes de transmitir (CAD). Dos arreglos respecto a lo que habia:
+//   1) CON TOPE DE TIEMPO. RadioLib espera al pin DIO1 sin limite: si la radio no lo
+//      levantaba, el nodo se quedaba colgado para siempre.
+//   2) EL FIN DE LA ESCUCHA NO ES UN PAQUETE. Ese aviso llega por el mismo pin que las
+//      recepciones, asi que cada escucha hacia "recibir" otra vez el ultimo paquete (se ve
+//      en los registros: la misma trama repetida, con la misma senal, tras cada envio).
+// ¿Esta entrando un paquete AHORA MISMO? (2026-12-24)
+// Hasta el b164 no se miraba: el reinicio de la ganancia (cada 60 s) y la escucha previa a
+// transmitir cortaban por la mitad lo que se estuviera recibiendo, y en SF12 un paquete dura de
+// 2 a 9 s. Una marca vieja no puede dejarnos callados: el preambulo caduca a los 30 simbolos si
+// no llega la cabecera, y la cabecera a los 450 (el paquete mas largo posible son unos 390).
+bool radioRecibiendo() {
+  static uint8_t etapa = 0;        // 0 nada, 1 preambulo, 2 cabecera
+  static uint32_t desde = 0, ultima = 0;
+  if (!gReady || !gRadio || gTxBusy) return false;
+  const uint32_t ahora = millis();
+#ifdef RADIO_SX1278
+  // Estado del receptor EN ESTE INSTANTE: bit 3 cabecera buena, bit 1 enganchado a una senal.
+  const uint8_t s = gRadio->getModemStatus();
+  const uint8_t e = (s & 0x08) ? 2 : (s & 0x02) ? 1 : 0;
+#else
+  const uint32_t f = gRadio->getIrqFlags();
+  const uint8_t e = (f & RADIOLIB_SX126X_IRQ_RX_DONE)             ? 0
+                    : (f & RADIOLIB_SX126X_IRQ_HEADER_VALID)      ? 2
+                    : (f & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED) ? 1
+                                                                  : 0;
+#endif
+  const uint32_t tope =
+      (uint32_t)((e == 2 ? 450.0f : 30.0f) * (float)(1UL << gModem.sf) / gModem.bwKhz) + 20;
+  if (e != etapa || ahora - ultima > tope) desde = ahora;
+  etapa = e;
+  ultima = ahora;
+  if (e == 0) return false;
+  if (ahora - desde <= tope) return true;
+#ifdef RADIO_SX1278
+  gRadio->escucha();
+#else
+  gRadio->clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_VALID | RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED);
+#endif
+  etapa = 0;
+  return false;
+}
+
+// Deja acabar el paquete que este entrando, `topeMs` como mucho. Se lee al escuchar el canal.
+void radioEsperaRecepcion(uint32_t topeMs) {
+  const uint32_t t0 = millis();
+  while (radioRecibiendo() && millis() - t0 < topeMs) {
+    perroCome();
+    delay(20);
+  }
+}
+
 int16_t radioScanChannel() {
   if (!gReady || !gRadio) return RADIOLIB_ERR_UNKNOWN;
-  return gRadio->scanChannel();
+  perroCome();
+  if (radioRecibiendo()) return RADIOLIB_LORA_DETECTED;   // ocupado: y no se le corta
+  guardaPendiente();
+  gTxBusy = true;   // DIO1 durante la escucha no es una recepcion
+  int16_t st = gRadio->startChannelScan();
+  if (st == RADIOLIB_ERR_NONE) {
+    // La escucha dura unos pocos simbolos; 32 y 50 ms de margen sobran con cualquier SF.
+    const uint32_t tope = 50 + (uint32_t)(32.0f * (float)(1UL << gModem.sf) / gModem.bwKhz);
+    const uint32_t t0 = millis();
+    while (!digitalRead(kPinAviso) && millis() - t0 < tope) yield();
+    st = digitalRead(kPinAviso) ? gRadio->getChannelScanResult()
+                                  : (int16_t)RADIOLIB_ERR_RX_TIMEOUT;
+#ifdef RADIO_SX1278
+    if (st == RADIOLIB_PREAMBLE_DETECTED) st = RADIOLIB_LORA_DETECTED;
+#endif
+  }
+  if (st != RADIOLIB_CHANNEL_FREE) {
+    // Ocupado o fallo: se vuelve a escuchar mientras se espera el siguiente intento.
+    if (st != RADIOLIB_LORA_DETECTED) {
+      gLastErr = st;
+      if (gFallos < 255) gFallos++;
+    }
+    gRadio->escucha();
+  }
+  gTxBusy = false;
+  return st;
 }
 
 void radioRestartRx() {
   if (!gReady || !gRadio) return;
-  gRadio->startReceive();
+  gRadio->escucha();
 }
 
 // Periodic AGC maintenance (Meshtastic/NavaTastic resetAGC pattern): a warm
@@ -317,15 +577,17 @@ void radioRestartRx() {
 // reset a stuck AGC), then calibrate all blocks, re-tune image rejection,
 // re-apply boosted gain + the 0x8B5 patch and resume RX.
 void radioAgcReset() {
+#ifndef RADIO_SX1278   // es un remedio para el SX1262
   if (!gReady || !gRadio) return;
   gTxBusy = true;  // DIO1 during the reset must not be treated as RX
   gRadio->sleep(true);
   gRadio->standby(RADIOLIB_SX126X_STANDBY_RC, true);
   gRadio->calibrate(RADIOLIB_SX126X_CALIBRATE_ALL);
-  gRadio->calibrateImage(gFreqMHz);
+  gRadio->calibrateImage(gModem.freqMHz);
   gRadio->setDio2AsRfSwitch(true);
   gRadio->setRxBoostedGainMode(true);
   gRadio->writeReg8(0x08B5, 0x01);
-  gRadio->startReceive();
+  gRadio->escucha();
   gTxBusy = false;
+#endif
 }

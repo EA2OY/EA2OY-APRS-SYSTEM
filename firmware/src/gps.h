@@ -49,6 +49,9 @@ bool gpsSendNmea(const char *sentence);
 bool gpsColdStart();
 
 // Detected family: "u-blox", "MediaTek", "Quectel", "SiRF" or "?" (unknown).
+// Veces que el vigilante ha reiniciado el modulo (mudo o atascado) desde el arranque.
+uint16_t gpsReinicios();
+
 const char *gpsVendor();
 
 // Which NMEA sentence types have been seen (bitmask-free: short text summary).

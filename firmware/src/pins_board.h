@@ -17,6 +17,8 @@
 #include "pins_techo.h"
 #elif defined(FAKETEC_BOARD_FAKETEC)
 #include "pins_faketec.h"
+#elif defined(PLACA_LORA32_V21) || defined(PLACA_HELTEC_V3) || defined(PLACA_TBEAM)
+#include "pins_esp32.h"   // LilyGO LoRa32 V2.1, Heltec V3/V3.2, LilyGO T-Beam
 #else
 #error "No hay placa elegida: falta -DFAKETEC_BOARD_FAKETEC o -DFAKETEC_BOARD_TECHO en platformio.ini"
 #endif

@@ -2,15 +2,17 @@
 // License: GPL-3.0
 
 #include "protocol.h"
+#include "web_nodo.h"
 
 #include <ArduinoJson.h>
 #include <RadioLib.h>
-#include <nrf.h>  // NVIC_SystemReset() del reinicio suave (igual que cli.cpp)
+#include "chip.h"
 
 #include "cli.h"
 #include "diag.h"
 #include "display.h"
 #include "gps.h"
+#include "igate.h"
 #include "radio.h"   // boardName() / radioModuleName() del informe de estado
 #include "sensors.h"
 #include "tnc.h"
@@ -417,6 +419,10 @@ void ConfigProtocol::replyStatus() {
   sensors["vbatDivV"] = gSensorCache.vbatDivV;
   sensors["inaBusV"] = gSensorCache.inaBusV;
   sensors["inaMa"] = gSensorCache.inaCurrentMa;
+#ifdef CON_IGATE
+  igateEstado(doc["status"]["igate"].to<JsonObject>());
+  webEstado(doc["status"]["web"].to<JsonObject>());
+#endif
   doc["status"]["display"] = displayPresent();
   doc["status"]["diag"] = diagStreaming();
 
@@ -427,7 +433,12 @@ void ConfigProtocol::replyStatus() {
   //   el cable" de "me contesta por el aire".
   {
     JsonObject ble = doc["status"]["ble"].to<JsonObject>();
-    ble["canal"] = (configProtocolOrigen() == Origen::Ble) ? "ble" : "usb";
+#ifdef CON_IGATE
+    const char *aire = "wifi";
+#else
+    const char *aire = "ble";
+#endif
+    ble["canal"] = (configProtocolOrigen() == Origen::Ble) ? aire : "usb";
     if (gEstadoBle != nullptr) gEstadoBle(ble);
   }
 
@@ -839,8 +850,7 @@ void ConfigProtocol::handleLine(const char *line) {
   //   se rechaza con un motivo claro en vez de obedecer. Por USB, igual que siempre.
   if (strcmp(cmd, "dfu") == 0 && origen == Origen::Ble) {
     replyError(
-        "el modo grabacion necesita el cable USB: no se puede completar por Bluetooth "
-        "(usa el cable)");
+        "el modo grabacion necesita el cable USB: no se puede completar sin el");
     return;
   }
   if (strcmp(cmd, "get") == 0) {
@@ -875,18 +885,7 @@ void ConfigProtocol::handleLine(const char *line) {
     // OJO: esto NO es el `wipe` de la consola (cli.cpp), que a proposito borra
     // TODO, incluido el indicativo, y ademas exige `wipe confirm` y ser USB.
     // NO "ARREGLAR" ESTO EN SENTIDO CONTRARIO: no es un descuido, es la norma.
-    char keepCall[16], keepMgrs[64];
-    bool keepRemote = cfg_.remoteEnabled;
-    strncpy(keepCall, cfg_.callsign, sizeof(keepCall) - 1);
-    keepCall[sizeof(keepCall) - 1] = 0;
-    strncpy(keepMgrs, cfg_.managers, sizeof(keepMgrs) - 1);
-    keepMgrs[sizeof(keepMgrs) - 1] = 0;
-    configSetDefaults(cfg_);
-    strncpy(cfg_.callsign, keepCall, sizeof(cfg_.callsign) - 1);
-    cfg_.callsign[sizeof(cfg_.callsign) - 1] = 0;
-    strncpy(cfg_.managers, keepMgrs, sizeof(cfg_.managers) - 1);
-    cfg_.managers[sizeof(cfg_.managers) - 1] = 0;
-    cfg_.remoteEnabled = keepRemote;
+    configDeFabricaConAcceso(cfg_);
     bool p = storeSave(cfg_);
     radioSetMuted(cfg_.txDisabled);
     radioApplyPower(cfg_.powerDbm);

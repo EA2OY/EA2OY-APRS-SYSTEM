@@ -16,21 +16,35 @@ Status: APRS beacon milestone (2026-09-09). v1 scope = station + digi + LoRa sin
 - Idle: no unsolicited traffic (boot banner, the opt-in `rxlog` stream and the periodic auto-beacon line are the only exceptions; the `rxlog` stream and the auto-beacon line are suppressed while the TNC bridge is on, and the `BLE ...` event lines are suppressed while the TNC bridge or the diagnostic stream is on). **Since 2026-09-16 the boot lines (version/config/radio/sensors/screen) are also suppressed while the TNC bridge is on**, and the plain-text workshop traces (`PANTALLA: ...`, `MENU ...`, `TINTA ...`) only go out when the diagnostic switch is on (see `diag` below).
 
 ## Token mode (NavaCLI-style, shared engine USB + RF remote)
-Same engine `src/cli.cpp` serves USB (viaRemote=false) and RF-remote managers (viaRemote=true).
+Same engine `src/cli.cpp` serves USB and RF. **After b164 almost nothing here works unsigned over RF**: see "Remote control over RF" below.
 Commands: `ping`, `status`/`get`, `bat`, `reset_reason`, `rxlog`, `diag` (see below), `set <key> <val>`
 (any config key, typed value, validated + persisted), `mute`, `unmute`, `beacon`, `wx`,
 `trkbeacon`, `msg [destino texto]` (APRS message, no arguments = show the one waiting for
 its ack), `bul [0-9] <texto>` (bulletin for everybody), `obj <nombre> <lat> <lon> [texto]` /
-`objkill <nombre>` (APRS object), `q <consulta>` (**USB only**: runs the query engine without
+`objkill <nombre>` (APRS object; without a clock the stamp is `111111z`; the kill repeats the last position sent), `q <consulta>` (**USB only**: runs the query engine without
 transmitting, to test `?APRS?` / `?APRSH 2` / `?TX=?` with a single board),
 `telemetry [meta]`, `help [cmd|key]`, `<cmd> ?` (usage + current value), and destructive with
 `confirm`:
 | cmd | policy |
 |---|---|
-| `reboot confirm` | Allowed (USB + remote). Soft reboot, config intact. |
+| `reboot confirm` | Allowed (USB; over RF only signed). Soft reboot, config intact. |
 | `reset confirm` | **Same as `reboot confirm`** (soft reboot, config intact). Since 2026-09-12 `reset` can NO LONGER wipe: the operator sent it believing it rebooted and lost his configuration. |
-| `factory_reset confirm` | Allowed (USB + remote). **Erases the configuration** and restores factory defaults, **preserving callsign + managers + remoteEnabled** so the node stays manageable remotely (this was the old `reset confirm` behaviour). It does NOT reboot. |
+| `factory_reset confirm` | **USB only** (after b164). **Erases the configuration** and restores factory defaults, **preserving callsign + managers + remoteEnabled** so the node stays manageable remotely (this was the old `reset confirm` behaviour). It does NOT reboot. |
 | `wipe confirm` | **USB only** (rejected over RF). Full erase + reboot; node unreachable until physically reconfigured. |
+
+## Remote control over RF (after b164)
+Source: `src/remoto.h`, `src/remoto_nucleo.h`. PC tests: `tools/prueba_remoto`.
+
+- **Unsigned** (message from a callsign in `managers`, `remoteEnabled` on): only `ping`, `status`, `bat`, `rxlog`, `reset_reason`, one every 10 s. Any other text is just a message: acked and shown, never answered.
+- **Signed**: `#<number> <SIGNATURE8> <order>`, 67 characters at most. Signature = first 5 bytes of HMAC-SHA256(key, `DEST|SOURCE|number|order`) in base32, callsigns in upper case. The number must be higher than the last one accepted from that source; it is stored in flash BEFORE the order runs. Same number again = the same reply, not executed twice. Addressed to the node's own callsign only (not to the profile SSID).
+- Orders: `ping status bat rxlog reset_reason ver <key> help`, `mute unmute beacon`, `storm <1..720 min>`, `reboot confirm`, `set <key> <val> [<key> <val>...]`, `indicativo <callsign>`, `ok`, `cancela`.
+- **On trial** (10 min, RAM only, undone by itself without a signed `ok`): callsign, frequency, SF, BW, CR, power, mode, digiMode, managers, blacklist, sleepCutMv, sleepWakeMv, the paths, trackerSleep. If the callsign changed, `ok` must be addressed to the NEW one.
+- Replies: `R<number> <text>`, up to 3 messages of 67 characters, 8 s apart; only the first carries `R<number>`.
+- Cable commands: `clave ?` / `clave nueva` / `clave <text, 16+ letters>` / `clave borra confirm` (USB only), `remoto` (state), `remoto <dest> <order>` (sign and send), `remoto num <N>` (raise own counter).
+
+Unsolicited JSON lines on the host link (never while the TNC bridge is on; they have no `ok`):
+- `{"mensaje":{"de":"EA2OY-11","para":"EA2OY-7","texto":"R7 PONG b165"}}` - a text message for this node.
+- `{"acuse":{"de":"EA2OY-11","id":6,"ok":true}}` - our message was acked (`false`: rejected, or no ack after the retries).
 
 ## Commands (client -> node, JSON mode)
 | cmd | body | effect |
@@ -45,7 +59,7 @@ transmitting, to test `?APRS?` / `?APRSH 2` / `?TX=?` with a single board),
 | `{"cmd":"diag","diag":{"active":true\|false,"nmea":true\|false}}` | — | Real-time diagnostics stream (runtime only, off at boot; auto-muted while TNC mode is on). **Since 2026-09-16 this switch also groups the node's WORKSHOP TRACES**: with it off, the plain-text `PANTALLA: ...` lines (one per screen repaint, slide change, menu, "set coords"…) are **not sent at all**, so the console only shows what was asked for. With it on they are, and in TNC mode they are silenced anyway (the port belongs to the host program). Same switch and same rule for the configurator's **Diagnóstico** button |
 | ~~`{"cmd":"radio","txtest":true\|false}`~~ | — | **Removed 2026-09-15.** Periodic raw-LoRa TX test every 10 s: it transmitted `RADIOBLINK nnnn` through the raw radio path, without the `3C FF 01` LoRa prefix, without APRS framing and without a callsign, so it skipped the mute, the callsign rule and the 7-bit filter of `aprsSendTextFrame()`. The key is now ignored (no error is returned, so an old configurator keeps working) and the field is gone from the status reply |
 | `{"cmd":"beacon"}` | — | Transmit one APRS position beacon now (CAD-lite first when cadActive). **Mode 0** uses the configured coordinates. **In tracker modes (1/2) it uses the live GPS position, and WITHOUT a fix the order is IGNORED (`tx:false`, `code:-110`, nothing goes on air)**: a tracker never beacons without a position fix (operator's rule, confirmed 2026-09-16; the only exception is the node's double button tap, which deliberately sends the last known position from flash, marked `>ULTIMA CONOCIDA`). This row said until 2026-09-16 that mode 1/2 without a fix used the configured coordinates, which is exactly what the rule forbids |
-| `{"cmd":"msg","to":"EA2XXX-7","text":"hola"}` | `to` optional | Send one APRS message to that station; without `to` it goes to the **last station heard**. `text` is capped at 200 chars and gets a `{NNN` message id so the peer can ack. The node then **resends it every 30 s** (same id) until the ack arrives or `msgRetries` extra attempts are spent |
+| `{"cmd":"msg","to":"EA2XXX-7","text":"hola"}` | `to` optional | Send one APRS message to that station; without `to` it goes to the **last station heard**. `text` is capped at 200 chars and gets a `{NNN` message id so the peer can ack. The node then **resends it after 60 s and then every 120 s** (same id) until the ack arrives or `msgRetries` extra attempts are spent |
 
 Unknown cmd / malformed JSON -> `{"ok":false,"error":"..."}`.
 
@@ -77,10 +91,10 @@ Unknown cmd / malformed JSON -> `{"ok":false,"error":"..."}`.
 
 ## APRS beacon (wire format, CA2RXU-ecosystem)
 LoRa payload = `\x3C\xFF\x01` + ASCII frame:
-`EA2OY-10>APLRG1,WIDE1-1:!3000.00S/14000.00W# H37% 26.1C 969.0hPa Tint:28.0C B3.87V`
+`EA2OY-10>APL2OY,WIDE1-1:!3000.00S/14000.00W# H37% 26.1C 969.0hPa Tint:28.0C B3.87V`
 - Position: uncompressed APRS, symbol table `/`, symbol char = config `symbol`.
 - WX (when `wxSensorActive` and a sensor is present): **human-readable comment** appended after the symbol (` H37% 26.1C 969.0hPa`: humidity first, then temperature and pressure, with `temperatureCorrection` and `heightCorrection` applied). Machine-readable values travel in the APRS telemetry T# channels (see below).
-- **Weather packet (separate, every 15 min)**: positionless report `_DDHHMMz` + the standard block (`.../...g...tTTThHHbPPPPP`, missing readings as dots), sent only when the GPS provides the stamp (`wx` CLI command forces one). It carries no position and no symbol, so aprs.fi/findu record the readings as weather **without changing the station symbol** (digipeater/car). The block is deliberately NOT embedded in the position comment: there it was read as plain text and no weather service recognised it.
+- **Weather packet (separate, every `wxIntervalMin`)**: positionless report `_MMDDHHMM` (UTC) + the standard block (`c...s...g...tTTThHHbPPPPP`, missing or absurd readings as dots), sent only when the GPS (or the iGate) provides the stamp (`wx` CLI command forces one). It carries no position and no symbol, so aprs.fi/findu record the readings as weather **without changing the station symbol** (digipeater/car). The block is deliberately NOT embedded in the position comment: there it was read as plain text and no weather service recognised it.
 - Power (when `sendBatteryTelemetry`): ` Bx.xxV` (INA219 bus voltage when in 2.4-4.5 V, else internal divider P0.31), appended after the comment. The INA219 current is no longer part of the comment (` I=+/-xxxmA` was dropped): it still travels in the telemetry T# channel (see below).
 - TX gating: beacons (auto and `beacon` cmd) are blocked unless `callsign` is a real callsign (not `NOCALL*`) and a position is configured (`latitude`/`longitude` != 0) — defaults never go on air.
 - RadioLib defaults: SF12/BW125/CR4/5, CRC on, sync word 0x12 (private 0x1424), preamble 8 — same as CA2RXU.
@@ -90,7 +104,7 @@ When `sendBatteryTelemetry` or `wxSensorActive` is enabled, the node sends APRS
 telemetry (CA2RXU-style):
 - `T#<seq>,<Vbat>,<I>,<Temp>,<Hum>,<Press>,00000000` on every telemetry trigger
   (button, `telemetry` command, auto interval).
-- Metadata (sent with the first T# and every 10th): `PARM.Vbat,I,Temp,Hum,Press`,
+- Metadata (sent with the first T# and every 10th, same path as the values): `PARM.Vbat,I,Temp,Hum,Press`,
   `UNIT.V,mA,C,%,hPa`,
   `EQNS.0,0.02,0,0,10,-1280,0,0.5,-20,0,0.5,0,0,1,880`, `BITS.00000000`.
   Channels: V (0.02 V step), I (10 mA step, signed via -1280 offset), Temp
@@ -98,10 +112,17 @@ telemetry (CA2RXU-style):
 - aprs.fi then charts "Voltage" and "Intensidad" (plus T/H/P) as telemetry.
 - Button (when the OLED is already on) forces a telemetry T#; CLI/RF `telemetry [meta]`.
 
+## iGate (ESP32 boards)
+Source: `src/igate_nucleo.h` (rules), `src/igate_red.h` (WiFi + TCP), `src/igate.h`. PC tests: `tools/prueba_remoto/prueba_igate.py`.
+- RF -> IS: `...,qAR,CALL` (`qAO` when messages are not sent to RF). Never uploaded: TCPIP/TCPXX/NOGATE/RFONLY/q-constructs in the path, third-party frames, general queries, blacklist.
+- IS -> RF: `CALL>APL2OY[,path]:}SRC>DST,TCPIP,CALL*:info`. Burst of 6, then one every 12 s; 4 s apart at least; dropped after 2 min.
+- Token `igate`: state in plain text. `status` carries `IG:ok` / `IG:no`.
+
 ## Digipeater (RX path, same frequency)
 Logic ported from CA2RXU `digi_utils.cpp` (GPL-3.0), trimmed (no third-party, no cross-freq, no messages/queries yet).
-- Every received LoRa payload is validated: header `\x3C\xFF\x01`, frame structure `SRC>DST,path:INFO`, sender callsign, `NOGATE`/third-party (`:}`) skipped, blacklist (config `blacklist`, space-separated, `*` wildcard), self-frames skipped, duplicate suppression by sender+info hash for 25 s (also swallows our own digi echoes).
-- `digiMode`: `0`=OFF (listen only), `1`=repeat packets whose path contains `WIDE1-1` (replace with own callsign `*`), `2`=`1` + WIDE2-n (replace `WIDE2-1` with own `*`, or `WIDE2-2` with own `*,WIDE2-1`). If the path already carries `*` or has no remaining hop, the packet is not repeated.
+- Every received LoRa payload is validated: header `\x3C\xFF\x01`, frame structure `SRC>DST,path:INFO`, sender callsign, third-party (`:}`) not repeated (`NOGATE` is repeated: it only means "not to the Internet"), blacklist (config `blacklist`, space-separated, `*` wildcard), self-frames skipped, duplicate suppression by sender+info hash for 25 s (also swallows our own digi echoes).
+- `digiMode`: `0`=OFF (listen only), `1`=repeat packets whose path contains `WIDE1-1` (replace with own callsign `*`), `2`=`1` + WIDE2-n (replace `WIDE2-1` with own `*`, or `WIDE2-2` with own `*,WIDE2-1`), `3`=WIDE2-n only, for high sites: a packet whose `WIDE1-1` is still unused is left to the fill-in digipeaters. Before repeating, the node waits 0..4 random slots of 12 symbols (only with `cadActive`), so digipeaters that heard the same packet do not transmit at once. If the path already carries `*` or has no remaining hop, the packet is not repeated.
+- Repeated frames keep their bytes (Mic-E, UTF-8); only a trailing CR/LF is dropped. A frame with a 0 byte is not repeated.
 - Digi TX uses the same CAD-lite bounded LBT as the beacon (`cadActive`).
 - Digi log line (always, when repeated): `{"aprs":"digi","from":"<SRC>","tx":true,"packet":"<full frame>"}`.
 - Status counter: `radio.digiCount` = frames digipeated since boot.
@@ -118,6 +139,8 @@ radio block keys:
 | rxlog | current switch state |
 
 sensors block: `wx`/`ina` (present), `tempC`, `hum`, `hPa`, `vbatDivV` (P0.31 divider), `inaBusV`, `inaMa` (signed). `display` = OLED present.
+
+`igate` block (ESP32 boards only): `on`, `listo` (logged in), `fase`, `motivo` (why not), `red`, `ip`, `rssi`, `servidor`, `segs`, `entradas` (logins), `subidos`, `paraMi`, `aRadio`, `tirados`, `oidas`.
 
 ## Config persistence
 - Stored on `set`/`factory_reset` in internal flash, two 4 KB pages at 0xE8000/0xE9000 (below the Adafruit bootloader at 0xEA000; the core InternalFileSystem at 0xED000 would corrupt the bootloader and is NOT used). Header: magic/version/seq + CRC32 over the JSON payload; alternate-page atomic writes; invalid/CRC-mismatch -> defaults.
@@ -155,21 +178,22 @@ The on-device menu shows friendly names; the JSON key is what USB/WebSerial uses
 | key | type | range | default |
 |---|---|---|---|
 | callsign | string (uppercased) | must fit an AX.25 address: 1..6 characters (A-Z, 0-9 and `/` for portable), optional `-SSID` 0..15, no spaces. Same yardstick as `ax25ParseAddress()`; anything else is rejected when saving (2026-09-15: before it accepted up to 15 chars and spaces, and those frames cannot be represented on the air) | NOCALL-11 |
-| tocall | string (uppercased, alnum, max 6) | device identifier sent as the AX.25 destination of every frame. `APLRG1` = the LoRa APRS ecosystem marker (aprs.fi then labels the station as “Ricardo, CA2RXU: ESP32 LoRa iGate”); `APZ???` = experimental range for unpublished projects (e.g. `APZFKT`); empty = APLRG1 | APLRG1 |
+| tocall | **NO ES UN AJUSTE (de solo lectura)** | Device identifier: the AX.25 destination of every frame, i.e. what aprs.fi and the maps show as the "device". **The firmware DECLARES it and always sends `APL2OY`** (DigiConfig::kKachoSystemTocall in config.h). It is NOT stored in the configuration any more and it CANNOT be changed: the node ignores any `tocall` that arrives over the wire (`set tocall ...`), from the web configurator or from either on-device menu, and keeps sending its own. That is on purpose, so that flashing this firmware pins the node to the Kacho System identifier and nobody can make it claim to be another firmware. It is READ (and reported) over the wire so the host can show what the node really sends. `APL` on purpose: the map used in northern Spain only paints `APL*`. | APL2OY (fixed) |
 | path | string | "0"/WIDE1-1/WIDE1-1,WIDE2-1/WIDE1-1,WIDE2-2/WIDE2-1/WIDE2-2/RFONLY (fallback, see the three below) | WIDE1-1 |
 | pathDigi | string | same list: hops asked for in digipeater mode | WIDE1-1 |
 | pathTracker | string | same list: hops asked for in tracker mode | WIDE1-1,WIDE2-1 |
 | pathBoth | string | same list: hops asked for in both mode | WIDE1-1,WIDE2-1 |
 | comment / status | string | <=63 | "" |
+| commentEvery | int | 1..20 (the comment goes in one out of N automatic beacons; the first after boot and manual ones always carry it) | 1 |
 | msgText | string | <=47 | "" |
-| msgRetries | int | 0..5 (resends every 30 s while there is no ack) | 3 |
+| msgRetries | int | 0..5 (resends after 60 s, then every 120 s, while there is no ack) | 3 |
 | overlay | string (1 char) | "/" primary, "\" alternate, 0-9/A-Z = alternate + overlay | "/" |
 | posAmbiguity | int | 0..4 digits hidden in the position (4 = the two minute digits **and** the two decimals; the decimal point is never removed: APRS101 requires a fixed-length field, and blanking it produced frames no parser accepts — fixed 2026-09-15). Values outside 0..4 are rejected instead of silently clamped | 0 |
 | compressedPos | bool | tracker beacon in compressed APRS form (shorter; APRS101 ch.9). Position and altitude are decoded everywhere, but **findu displays a wrong course/speed** for compressed frames (verified with aprslib: the frame itself is correct) | false |
 | symbol | string (1st char) | 1 printable ASCII character (space and control bytes are rejected). It is only the CODE of the icon; the table/overlay is the key above | # |
 | beaconInterval | int (min) | >=15 (community value; below that it is rejected, not clamped. 2026-09-15: it used to be 10) | 30 (factory value since 2026-09-15; the 15 in the previous column is the MINIMUM, not a default. 2026-09-16: this cell used to say '15 (30...)' and mixed the two) |
 | latitude / longitude | float | ±90 / ±180 | 0 |
-| digiMode | int | 0=OFF,1=WIDE1-1,2=WIDE1-1+WIDE2-n | 2 |
+| digiMode | int | 0=OFF,1=WIDE1-1,2=WIDE1-1+WIDE2-n,3=WIDE2-n only (high site) | 2 |
 | blacklist | string | space sep, `*` wildcard | "" |
 | frequency | int (Hz) | 430000000..928000000 | 433775000 |
 | spreadingFactor | int | 5..12 (SX1262) | 12 |
@@ -204,6 +228,18 @@ The on-device menu shows friendly names; the JSON key is what USB/WebSerial uses
 | gpsEco | bool | GPS duty-cycle when idle (20 s on / 120 s off, movement>=3 km/h keeps it on) | false (always on) |
 | trackerSleep | bool | timed sleep between tracker beacons (advanced; bypasses GPS eco) | false |
 | gpsInDigi | bool | digi mode: use GPS position instead of fixed coords | false |
+| igateOn | bool | **ESP32 boards only, like all the rows down to `igOidaMin`** (other boards do not publish them). iGate on; forces `trackerSleep` off | false |
+| wifiSsid / wifiSsid2 | text, 32 bytes | 2.4 GHz networks, tried in turn. Changing one forgets its password | "" |
+| wifiPass / wifiPass2 | text, 8..64 | **Write-only**: read back as `""` plus `wifiPassPuesta` / `wifiPass2Puesta`. `""` = keep, `"-"` = open network | "" |
+| aprsPasscode | text, 1..5 digits | **Write-only**, flag `aprsPasscodePuesto`. `""` = keep, `"-"` = clear | "" |
+| aprsServer / aprsPort | text / integer | APRS-IS server | rotate.aprs2.net / 14580 |
+| aprsFilter | text, 99 | Server filter; messages for heard stations need none | "" |
+| igMsgRf | bool | Internet messages to RF, only for stations heard within `igOidaMin` | true |
+| igObjRf | bool | Objects to RF, each once every 10 min | false |
+| igSoloInternet | bool | Own automatic frames over the Internet only, while connected | false |
+| igRespaldo | bool | Digipeat WIDE1-1 after 2 min without Internet, if `digiMode` is 0 | true |
+| igMeta | bool | Send the `#is2-meta` line before each packet | false |
+| igOidaMin | integer 10..240 | Minutes a station counts as heard | 60 |
 | queriesEnabled | bool | answer ?APRS? / ?APRSP / ?APRSS / ?APRSD / ?IGATE? | false |
 | profiles | array of 4 objects | One entry per **usage profile**, in this order: 0 = fixed/digi, 1 = pedestrian, 2 = bike, 3 = car. Each object: `ssid` (0..15; for profiles 1..3 it is the SSID the TRACKER beacon goes out with, and the three must be different — duplicates are rejected), `slowSec` / `fastSec` (0..3600, 0 = community default), `distM` (0..5000), and **`symbol`** = the MAP ICON of that profile as the usual **two-character APRS pair** (table + code: `/#` repeater, `/[` human, `/b` bike, `/>` car; a single character is accepted and taken as the code, keeping the current table). Icons are per profile as of **2026-09-15**: changing profile changes the icon that goes on the air. A partial update only touches the entries it sends. Read-back always publishes `symbol`. **The three of them edit it as of 2026-09-15**: the web configurator (its per-profile icon picker) and the two on-device menus (2026-09-16: this used to say the web configurator could not edit it, which stopped being true) | `[{ssid:0,symbol:"/#"},{ssid:7,symbol:"/["},{ssid:8,symbol:"/b"},{ssid:5,symbol:"/>"}]` |
 
@@ -229,3 +265,7 @@ Notes:
   update, and the default configuration starts showing the profile icon without touching
   anything.
 
+## WiFi setup (ESP32 boards)
+
+Config keys: `webModo` (0 off, 1 when needed, 2 always on the home WiFi) and `webClave` (8..32 printable ASCII; write-only, `-` = new random one; `webClavePuesta` tells whether it is set). CLI: `wifi [on|off]`. `status.web`: `propia`, `redPropia`, `red`, `ip`, `motivo`.
+HTTP carries the same lines: `GET /api/reto`, `POST /api/entra` (`<reto> <HMAC-SHA256 hex>`), then with header `X-Llave`: `POST /api/orden` (one line) and `GET /api/sale?desde=N` (long poll, next offset in `X-Hasta`).

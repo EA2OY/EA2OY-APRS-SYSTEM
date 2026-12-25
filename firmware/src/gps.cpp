@@ -7,6 +7,7 @@
 
 #include "gps.h"
 
+#include "placa_esp32.h"
 #include "pins_board.h"   // PIN_GPS_EN segun la placa
 #include "protocol.h"     // protocolHostWrite(): el eco NMEA sale por donde entro la orden
 
@@ -20,7 +21,15 @@ TinyGPSPlus gReader;
 GpsData gData;
 bool gPowered = false;
 bool gEcho = false;  // raw NMEA echo (diagnostics)
-constexpr uint32_t kBaud = 9600;  // u-blox default
+// Velocidad del puerto: casi todos vienen a 9600, pero los hay a 38400 (u-blox M10), 115200 o
+// 57600. Si llegan bytes y en 10 s no se entiende ni una frase, se prueba la siguiente (idea del
+// tracker de CA2RXU). No se guarda: cuesta unos segundos al encender.
+const uint32_t kBauds[] = {9600, 38400, 115200, 57600};
+uint8_t gBaud = 0;
+bool gBaudBueno = false;
+uint32_t gBaudDesdeMs = 0;
+uint16_t gBaudBytes = 0;
+uint32_t gFrasesAntes = 0;
 
 // TinyGPS++ does not expose the "satellites in view" sentence ($..GSV), which is
 // the only sign of life when there is no fix yet, so the lines are also parsed
@@ -103,7 +112,8 @@ void refresh() {
       gData.utcM = gReader.time.minute();
       gData.utcS = gReader.time.second();
     }
-    if (gReader.date.isValid() && gReader.date.age() < 5000) {
+    if (gReader.date.isValid() && gReader.date.age() < 5000 && gReader.date.day() > 0 &&
+        gReader.date.month() > 0) {   // sin fecha todavia, algunos modulos mandan 000000
       gData.dateValid = true;
       gData.utcYear = gReader.date.year();
       gData.utcMonth = gReader.date.month();
@@ -114,23 +124,105 @@ void refresh() {
   }
 }
 
+// ★ VIGILANTE DEL GPS (2026-12-24, idea de petchin/aprs-lora-techo b134). Dos casos:
+//   - MUDO: encendido y ni un byte en 60 s (cualquier placa).
+//   - ATASCADO: habla, pero lleva 10 min sin posicion (solo T-Echo, que es donde se ha visto;
+//     en la Faketec no hay linea de reset, y cortarle la corriente le haria empezar de cero).
+//   Cada intento sin exito dobla la espera hasta 8 veces: bajo techo no hay satelites que
+//   valgan, y un nodo sin GPS montado no tiene que estar reiniciando nada toda la vida.
+uint32_t gUltimoByteMs = 0;
+uint32_t gBuscaDesdeMs = 0;
+uint8_t gReintentos = 0;
+uint16_t gReinicios = 0;
+
+// Corriente del GPS: un pin en las nRF52, el chip de energia en el T-Beam.
+void corrienteGps(bool on) {
+#ifdef PLACA_ESP32
+  placaGps(on);
+#else
+  digitalWrite(PIN_GPS_EN, on ? HIGH : LOW);
+#endif
+}
+
+void reiniciaModulo() {
+#ifdef FAKETEC_BOARD_TECHO
+  pinMode(PIN_GPS_RESET, OUTPUT);
+  digitalWrite(PIN_GPS_RESET, LOW);
+  delay(150);
+  digitalWrite(PIN_GPS_RESET, HIGH);
+#else
+  corrienteGps(false);
+  delay(300);
+  corrienteGps(true);
+#endif
+  gLineLen = 0;
+  if (gReinicios < 65535) gReinicios++;
+}
+
+void abrePuerto() {
+#ifdef PLACA_ESP32
+  Serial1.begin(kBauds[gBaud], SERIAL_8N1, PIN_GPS_RX, PIN_GPS_TX);
+#else
+  Serial1.begin(kBauds[gBaud]);
+#endif
+  gBaudDesdeMs = millis();
+  gBaudBytes = 0;
+  gFrasesAntes = gReader.passedChecksum();
+}
+
+void buscaVelocidad() {
+  if (gBaudBueno) return;
+  if (gReader.passedChecksum() != gFrasesAntes) {
+    gBaudBueno = true;
+    return;
+  }
+  if (gBaudBytes < 50 || millis() - gBaudDesdeMs < 10000) return;
+  gBaud = (uint8_t)((gBaud + 1) % (sizeof(kBauds) / sizeof(kBauds[0])));
+  Serial1.end();
+  gLineLen = 0;
+  abrePuerto();
+}
+
+void vigila() {
+  const uint32_t ahora = millis();
+  if (gData.fix) {
+    gBuscaDesdeMs = ahora;
+    gReintentos = 0;
+    return;
+  }
+  const uint32_t veces = 1UL << gReintentos;
+  const bool mudo = ahora - gUltimoByteMs > 60000UL * veces;
+#ifdef FAKETEC_BOARD_TECHO
+  const bool atascado = ahora - gBuscaDesdeMs > 600000UL * veces;
+#else
+  const bool atascado = false;
+#endif
+  if (!mudo && !atascado) return;
+  reiniciaModulo();
+  if (gReintentos < 3) gReintentos++;
+  gUltimoByteMs = gBuscaDesdeMs = millis();
+}
+
 }  // namespace
 
 void gpsInit() {
+#ifndef PLACA_ESP32
   pinMode(PIN_GPS_EN, OUTPUT);
-  digitalWrite(PIN_GPS_EN, LOW);  // GPS off until needed (eco)
+#endif
+  corrienteGps(false);  // GPS off until needed (eco)
   gPowered = false;
 }
 
 void gpsPower(bool on) {
   if (on == gPowered) return;
   if (on) {
-    digitalWrite(PIN_GPS_EN, HIGH);
+    corrienteGps(true);
     delay(50);
-    Serial1.begin(kBaud);
+    abrePuerto();
+    gUltimoByteMs = gBuscaDesdeMs = millis();
   } else {
     Serial1.end();
-    digitalWrite(PIN_GPS_EN, LOW);
+    corrienteGps(false);
     // No module, no satellites: do not leave stale values on screen.
     gData.satsInView = 0;
     gData.bestSnr = 0;
@@ -148,6 +240,8 @@ void gpsUpdate() {
   if (!gPowered) return;
   while (Serial1.available()) {
     char c = (char)Serial1.read();
+    gUltimoByteMs = millis();
+    if (gBaudBytes < 1000) gBaudBytes++;
     gReader.encode(c);
     // Eco crudo del NMEA (diagnostico). Sale por la misma puerta que las respuestas: por el
     // cable si el diagnostico se encendio por el cable, y por el aire si se encendio desde la
@@ -162,7 +256,11 @@ void gpsUpdate() {
     }
   }
   refresh();
+  buscaVelocidad();
+  vigila();
 }
+
+uint16_t gpsReinicios() { return gReinicios; }
 
 const GpsData &gpsGet() { return gData; }
 
@@ -202,6 +300,12 @@ bool gpsColdStart() {
     // PMTK104: full cold start (clears almanac, ephemeris and position).
     return gpsSendNmea("PMTK104");
   }
+#ifdef FAKETEC_BOARD_TECHO
+  // L76K: no entiende ni PMTK ni UBX. PCAS10,2 = arranque en frio (hoja "protocolo" de
+  // Quectel, 2.3.5). Hasta el b164 se le mandaba la orden de u-blox y la consola decia que si
+  // sin que pasara nada.
+  if (gVendor != Vendor::Ublox) return gpsSendNmea("PCAS10,2");
+#endif
   // Default: u-blox UBX-CFG-RST with navBbrMask = 0xFFFF (cold start) and
   // resetMode = 0x02 (controlled software reset, GPS only).
   uint8_t msg[12] = {0xB5, 0x62, 0x06, 0x04, 0x04, 0x00,

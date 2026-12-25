@@ -105,7 +105,12 @@ class UsbLector {
   //     resto). Dos acumuladores de 4096 serian 8 KB solo en eso. Con 1024 se queda en 5 KB.
   // Si algun dia la app manda lineas mas largas por el aire, este es el numero que hay que
   // subir, y se vera: la linea se corta y el JSON falla con "bad json".
+// Con una marca del compilador, no de pins_board.h: tiene que valer lo mismo en todos los ficheros.
+#if defined(ARDUINO_ARCH_ESP32) || defined(LINEA_BLE_LARGA)   // aqui es la pagina de la WiFi, que manda la configuracion entera
+  static constexpr size_t kMaxLineaBle = 4096;
+#else
   static constexpr size_t kMaxLineaBle = 1024;
+#endif
 
   // Engancha el despacho del protocolo (se llama una vez, al construir el protocolo).
   // El mismo par de ganchos atiende a los DOS transportes: `linea` recibe el origen de cada

@@ -285,7 +285,8 @@ Además de las balizas de posición:
 # 9. Mensajes, boletines y objetos
 
 - **Mensajes**: se manda texto a otra estación, como un SMS por radio. Si el otro
-  contesta con acuse, el nodo lo avisa; si no, **reintenta** cada 30 segundos
+  contesta con acuse, el nodo lo avisa; si no, **reintenta** al minuto y luego cada 2
+  minutos
   (3 veces de fábrica) y luego se rinde.
 - **Boletines** (`BLN0`-`BLN9`): un mensaje para todos, útil en una quedada.
 - **Objetos**: publica un punto con nombre en el mapa de los demás (un puesto de

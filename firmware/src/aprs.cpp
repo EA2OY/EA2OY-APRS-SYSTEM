@@ -19,9 +19,11 @@
 #include "flog.h"
 #include "haptic.h"
 #include "lastpos.h"
+#include "igate.h"
 #include "power.h"
 #include "protocol.h"   // usbDiagResumen() para la consulta ?USB? por radio
 #include "radio.h"
+#include "remoto.h"     // ordenes firmadas (control remoto por radio)
 #include "ax25.h"       // ax25ValidAddress(): la vara del indicativo
 
 // Cuantas posiciones BUENAS hacen falta desde el encendido antes de dar por
@@ -102,8 +104,7 @@ void put3(char *&p, int v) {
   *p++ = (char)('0' + v % 10);
 }
 
-// APRS uncompressed position "DDMM.mmN/DDDMM.mmE" (truncation math identical
-// to cfr34k so parsers round the same way). Manual formatting: no printf
+// APRS uncompressed position "DDMM.mmN/DDDMM.mmE". Manual formatting: no printf
 // width warnings and zero risk of buffer overrun.
 // tableId is the symbol table identifier / overlay character ("/" primary,
 // "\" alternate, 0-9A-Z = alternate table with that overlay).
@@ -116,14 +117,12 @@ void encodePosition(double lat, double lon, char *out, size_t maxLen,
   if (lat < 0) { lat = -lat; ns = 'S'; }
   if (lon < 0) { lon = -lon; ew = 'W'; }
 
-  int latDeg = (int)lat;
-  int lonDeg = (int)lon;
-  long latFull = (long)((lat - latDeg) * 600000.0);
-  long lonFull = (long)((lon - lonDeg) * 600000.0);
-  int latMin = (int)(latFull / 10000);
-  int lonMin = (int)(lonFull / 10000);
-  int latFr = (int)((latFull / 100) % 100);
-  int lonFr = (int)((lonFull / 100) % 100);
+  // En centesimas de minuto, redondeando. Hasta el b166 se cortaba: 42.8 salia como 42 47.99, y
+  // todas las posiciones se iban hasta 18 m hacia el ecuador y hacia Greenwich.
+  const long latC = lround(lat * 6000.0), lonC = lround(lon * 6000.0);
+  const int latDeg = (int)(latC / 6000), lonDeg = (int)(lonC / 6000);
+  const int latMin = (int)(latC % 6000 / 100), lonMin = (int)(lonC % 6000 / 100);
+  const int latFr = (int)(latC % 100), lonFr = (int)(lonC % 100);
 
   char tmp[24];
   char *p = tmp;
@@ -207,6 +206,15 @@ bool dedupeCheckAndInsert(const String &sender, const String &infoTail) {
   return false;
 }
 
+// La misma trama otra vez (sin mirar la ruta). En Mic-E la latitud va en el DESTINO: sin el, dos
+// posiciones seguidas de quien va recto al norte parecian la misma (visto en vp-digi).
+bool tramaRepetida(const String &t, int gt, int colon) {
+  String quien = t.substring(0, gt);
+  const char tipo = t[colon + 1];
+  if (tipo == '`' || tipo == '\'') quien += t.substring(gt, gt + 7);
+  return dedupeCheckAndInsert(quien, t.substring(colon + 2));
+}
+
 bool callsignValid(const char *s) {
   size_t n = strlen(s);
   if (n < 3 || n > 9) return false;
@@ -274,9 +282,28 @@ bool pathHasOwn(const String &path, const String &own) {
   return false;
 }
 
-String buildDigiPath(const DigiConfig &cfg, const String &path) {
+// Posicion de un salto EXACTO dentro del path, o -1. Con indexOf() a secas, "WIDE1-1" casaba
+// dentro de "WIDE1-15" y salia al aire un path roto ("N0CALL-9*5").
+int buscaSalto(const String &path, const char *salto) {
+  const int n = (int)strlen(salto);
+  int i = path.indexOf(salto);
+  while (i != -1) {
+    const char antes = (i == 0) ? ',' : path[i - 1];
+    const char despues = (i + n >= (int)path.length()) ? ',' : path[i + n];
+    if (antes == ',' && (despues == ',' || despues == '*')) return i;
+    i = path.indexOf(salto, i + 1);
+  }
+  return -1;
+}
+
+// Cambia ese salto por `por`. Quien llama ya ha comprobado que esta.
+String cambiaSalto(const String &path, const char *salto, const String &por) {
+  const int i = buscaSalto(path, salto);
+  return path.substring(0, i) + por + path.substring(i + (int)strlen(salto));
+}
+
+String buildDigiPath(const DigiConfig &cfg, const String &path, uint8_t mode) {
   const String own = cfg.callsign;
-  uint8_t mode = cfg.digiMode;
 
   // ★★ SI ESTE PAQUETE YA PASO POR NOSOTROS, NO SE REPITE (arreglado 2026-09-15) ★★
   // Un indicativo NUESTRO en el path (con asterisco o sin el) significa que este paquete ya
@@ -294,26 +321,32 @@ String buildDigiPath(const DigiConfig &cfg, const String &path) {
 
   // CA2RXU digi_utils.cpp: a mis-ordered "WIDE2-n,WIDE1-1" must not be
   // repeated (WIDE1 must always precede WIDE2 in the path).
-  int w1 = path.indexOf("WIDE1-1");
+  int w1 = buscaSalto(path, "WIDE1-1");
   int w2 = path.indexOf("WIDE2-");
   if (w1 != -1 && w2 != -1 && w2 < w1) return "";
 
-  if (path.indexOf("WIDE1-1") != -1 && (mode == 1 || mode == 2)) {
+  // El '*' marca hasta donde se ha gastado la ruta. Un WIDE1-1 gastado no estorba al WIDE2 que
+  // queda detras ("WIDE1-1*,WIDE2-1"), y un WIDE2 gastado ya no da para otro salto.
+  const int gastado = path.lastIndexOf('*');
+  if (w2 != -1 && gastado > w2 && path.indexOf(',', w2) == -1) return "";
+
+  // Modo 3, "solo WIDE2" (sitios altos): el primer salto, WIDE1-1, es de los repetidores de
+  // relleno. Mientras siga sin gastar, aqui no se toca. (Peticion de la comunidad: iGate #481.)
+  if (mode == 3) {
+    if (w1 != -1 && gastado < w1) return "";
+    mode = 2;
+  }
+  if (gastado > w1 && mode == 2 && w2 != -1) w1 = -1;
+
+  if (w1 != -1 && (mode == 1 || mode == 2)) {
     if (path.indexOf("*") != -1) return "";  // already digipeated (WIDE1-1)
-    String out = path;
-    out.replace("WIDE1-1", own + "*");
-    return out;
+    return cambiaSalto(path, "WIDE1-1", own + "*");
   }
   if (mode == 2 && path.indexOf("WIDE2-") != -1) {
     String out = cleanPath(path);
-    if (out.indexOf("WIDE2-1") != -1) {
-      out.replace("WIDE2-1", own + "*");
-      return out;
-    }
-    if (out.indexOf("WIDE2-2") != -1) {
-      out.replace("WIDE2-2", own + "*,WIDE2-1");
-      return out;
-    }
+    if (buscaSalto(out, "WIDE2-1") != -1) return cambiaSalto(out, "WIDE2-1", own + "*");
+    if (buscaSalto(out, "WIDE2-2") != -1)
+      return cambiaSalto(out, "WIDE2-2", own + "*,WIDE2-1");
     return "";
   }
   return "";
@@ -358,32 +391,68 @@ String messageBody(const String &info) {
 // (the CLI "q" verb uses it to test the query engine without a second radio).
 String *gReplyCapture = nullptr;
 
-// Reply as an APRS message addressed to `to`. bypassMute=true is used by the
-// remote-control path (a manager can always unmute the node); queries use
-// bypassMute=false so the mute gate silences them.
+// ★★ LAS RESPUESTAS VAN EN UNA COLA, EN TROZOS DE 67 CARACTERES ★★
+//   Antes salian de una vez con hasta 214: el doble y pico de lo que admite un mensaje APRS
+//   (67), casi 8 s de aire, y muchos programas las cortaban o las tiraban. Ahora se parten
+//   por palabras (3 trozos como mucho) y se deja un hueco entre trozo y trozo, porque quien
+//   los recibe contesta con un acuse que dura mas de dos segundos y chocarian.
+struct Respuesta {
+  char desde[12];   // con que indicativo se contesta (el de cuando se encolo)
+  char para[12];
+  char texto[kRemTextoMax + 1];
+  bool aunqueMudo;
+  uint8_t intentos;
+};
+constexpr uint8_t kMaxRespuestas = 6;
+constexpr uint32_t kHuecoRespuestaMs = 8000;
+Respuesta gResp[kMaxRespuestas];
+uint8_t gRespN = 0;
+uint32_t gRespProximaMs = 0;
+
+// Indicativo al que venia dirigido lo que se esta atendiendo: es el que contesta. Vacio =
+// el del nodo. (El rastreador baliza con el SSID del perfil y le pueden escribir ahi.)
+char gComo[12] = "";
+
+int16_t mandaMensaje(const DigiConfig &cfg, const char *desde, const char *para,
+                     const char *texto, bool aunqueMudo) {
+#ifdef CON_IGATE
+  // Se contesta por donde han escrito, y solo por ahi: un acuse en los dos sitios volveria a la
+  // radio por el iGate del vecino.
+  if (igatePorInternet(para) && igateMandaMensaje(desde, destOf(cfg), para, texto))
+    return RADIOLIB_ERR_NONE;
+  IgSoloRadio guarda;
+#endif
+  char frame[200];
+  const int n = snprintf(frame, sizeof(frame), "%s>%s%s::%-9.9s:%s", desde, destOf(cfg),
+                         effectivePath(cfg).c_str(), para, texto);
+  if (n <= 0 || (size_t)n >= sizeof(frame)) return -100;
+  return aprsSendTextFrame(cfg, frame, (size_t)n, aunqueMudo);
+}
+
+// Reply as an APRS message addressed to `to`. bypassMute=true: only for signed orders (whoever
+// holds the key can always unmute the node). Everything else stays silent on a muted node,
+// acks included. withId=false is for acks: they go out at once, they are not queued.
 bool remoteReply(const DigiConfig &cfg, const String &to, const String &text,
-                 bool bypassMute = true, bool withId = true) {
+                 bool bypassMute = false, bool withId = true) {
   if (gReplyCapture != nullptr) {
     *gReplyCapture = text;
     return true;
   }
-  String body = text;
-  if (body.length() > 214) body = body.substring(0, 214);
-  if (withId) {
-    // APRS message number: the peer (APRSdroid, tracker) can ack it.
-    char id[8];
-    snprintf(id, sizeof(id), "{%03u", (unsigned)(gMsgId++ % 1000));
-    body += id;
+  const char *desde = gComo[0] ? gComo : cfg.callsign;
+  if (!withId)
+    return mandaMensaje(cfg, desde, to.c_str(), text.c_str(), bypassMute) == RADIOLIB_ERR_NONE;
+  static char trozo[kRemTrozos][kRemTextoMax + 1];
+  const size_t n = remTrocea(text.c_str(), trozo);
+  for (size_t i = 0; i < n; i++) {
+    if (gRespN >= kMaxRespuestas) return false;
+    Respuesta &r = gResp[gRespN++];
+    snprintf(r.desde, sizeof(r.desde), "%s", desde);
+    snprintf(r.para, sizeof(r.para), "%s", to.c_str());
+    snprintf(r.texto, sizeof(r.texto), "%s", trozo[i]);
+    r.aunqueMudo = bypassMute;
+    r.intentos = 0;
   }
-  char frame[256];
-  String a = to;
-  if (a.length() > 9) a = a.substring(0, 9);
-  while (a.length() < 9) a += ' ';
-  int n = snprintf(frame, sizeof(frame), "%s>%s%s::%s:%s", cfg.callsign, destOf(cfg),
-                   effectivePath(cfg).c_str(), a.c_str(), body.c_str());
-  if (n <= 0 || (size_t)n >= sizeof(frame)) return false;
-  return aprsSendTextFrame(cfg, frame, (size_t)n, bypassMute) ==
-         RADIOLIB_ERR_NONE;
+  return n > 0;
 }
 
 // --- ?APRSH: stations heard in the last N hours -----------------------------
@@ -438,9 +507,8 @@ void heardHistoryCb(const char *line, void *ctx) {
 
 // APRS queries (N-08 + CA2RXU parity): ?APRS? ?APRSV ?APRSP ?APRSL ?APRSSR
 // ?APRSD ?IGATE? plus the short aliases (H / HELP / ?) and the management
-// questions ?TX=? / ?EM=? (the ON/OFF forms need the manager ACL).
-void handleQuery(DigiConfig &cfg, const String &sender, const String &q,
-                 bool isMgr) {
+// questions ?TX=? / ?EM=? (the ON/OFF forms are gone: changes need a signature).
+void handleQuery(DigiConfig &cfg, const String &sender, const String &q) {
   String u = q;
   u.trim();
   u.toUpperCase();
@@ -467,35 +535,13 @@ void handleQuery(DigiConfig &cfg, const String &sender, const String &q,
     snprintf(b, sizeof(b), "TX %s %udBm", cfg.txDisabled ? "OFF" : "ON",
              (unsigned)radioPowerDbm());
     remoteReply(cfg, sender, b, false);
-  } else if (u == "?TX=ON" || u == "?TX=OFF") {
-    if (!isMgr) {
-      remoteReply(cfg, sender, "Not a manager", false);
-    } else {
-      DigiConfig next = cfg;
-      next.txDisabled = (u == "?TX=OFF");
-      JsonDocument doc;
-      configToJson(next, doc.to<JsonObject>());
-      String err;
-      configFromJson(cfg, doc.as<JsonObjectConst>(), err);  // apply + persist
-      storeSave(cfg);
-      radioSetMuted(cfg.txDisabled);
-      remoteReply(cfg, sender, cfg.txDisabled ? "TX OFF" : "TX ON");
-    }
+  } else if (u == "?TX=ON" || u == "?TX=OFF" || u == "?EM=ON" || u == "?EM=OFF") {
+    // Cambiaban el nodo con solo escribir el indicativo de un gestor, y encima sin mirar si
+    // el control remoto estaba encendido. Lo que cambia algo va firmado (ver remoto.h):
+    // `mute`, `unmute`, `set gpsEco 1`.
+    remoteReply(cfg, sender, "Eso ahora va con orden firmada", false);
   } else if (u == "?EM=?") {
     remoteReply(cfg, sender, cfg.gpsEco ? "GPS eco ON" : "GPS eco OFF", false);
-  } else if (u == "?EM=ON" || u == "?EM=OFF") {
-    if (!isMgr) {
-      remoteReply(cfg, sender, "Not a manager", false);
-    } else {
-      DigiConfig next = cfg;
-      next.gpsEco = (u == "?EM=ON");
-      JsonDocument doc;
-      configToJson(next, doc.to<JsonObject>());
-      String err;
-      configFromJson(cfg, doc.as<JsonObjectConst>(), err);
-      storeSave(cfg);
-      remoteReply(cfg, sender, cfg.gpsEco ? "GPS eco ON" : "GPS eco OFF");
-    }
   } else if (u == "?APRSL") {
     HeardStation hs[kHeardSize];
     uint8_t n = aprsHeardStations(hs, kHeardSize);
@@ -558,79 +604,135 @@ void handleQuery(DigiConfig &cfg, const String &sender, const String &q,
     remoteReply(cfg, sender, b, false);
   } else if (u == "?APRSP") {
     // CA2RXU parity: reply with the QTH (the beacon is forced with "beacon").
+    // En rastreador, donde esta de verdad: nunca la posicion fija configurada.
+    double lat = cfg.latitude, lon = cfg.longitude;
+    const char *nota = "";
+    if (cfg.mode != 0) {
+      GpsData g = gpsGet();
+      bool conHora = false;
+      if (!(gpsPowered() && g.fix)) {
+        nota = " (ultima conocida)";
+        if (!lastPosFill(g, conHora)) g.lat = g.lon = 0.0;
+      }
+      lat = g.lat;
+      lon = g.lon;
+    }
     char b[48];
-    snprintf(b, sizeof(b), "QTH %.2f %.2f", (double)cfg.latitude,
-             (double)cfg.longitude);
+    if (lat == 0.0 && lon == 0.0) snprintf(b, sizeof(b), "QTH: sin posicion");
+    else snprintf(b, sizeof(b), "QTH %.2f %.2f%s", lat, lon, nota);
     remoteReply(cfg, sender, b, false);
   } else if (u == "?APRSD") {
     HeardStation hs[kHeardSize];
     uint8_t n = aprsHeardStations(hs, kHeardSize);
     String out = "DIRECT:";
+    bool alguna = false;
     for (uint8_t i = 0; i < n; i++) {
+      if (!hs[i].directa) continue;   // la trajo un repetidor
       out += " ";
       out += hs[i].call;
+      alguna = true;
     }
+    if (!alguna) out += " none";
     remoteReply(cfg, sender, out, false);
   } else if (u == "?IGATE?") {
+#ifdef CON_IGATE
+    if (cfg.igateOn) {
+      char b[160];
+      igateTexto(b, sizeof(b));
+      remoteReply(cfg, sender, b, false);
+      return;
+    }
+#endif
     remoteReply(cfg, sender, "DIGI ONLY", false);
-  } else {
-    remoteReply(cfg, sender, "?APRS? ?APRSV ?APRSP ?APRSL ?APRSH ?APRSSR ?APRSD",
-                false);
   }
+  // Una consulta desconocida NO se contesta. Antes se contestaba con la lista de consultas,
+  // que empieza por "?": otro nodo la tomaba por una consulta desconocida y contestaba con
+  // la suya, y asi los dos sin parar.
 }
 
 // ---------------------------------------------------------------------------
 // (aprsQueryText lives further down, outside the anonymous namespace.)
 
-// Returns true when the message is consumed (reply sent or deliberately
-// ignored); false lets the caller digipeat it (CA2RXU behaviour for messages
-// addressed to us that we cannot handle).
-bool handleRemoteMessage(DigiConfig &cfg, const String &sender,
-                         const String &info) {
-  int c2 = info.indexOf(':', 1);
-  String addressee = (c2 < 0) ? info.substring(1) : info.substring(1, c2);
-  addressee.trim();
-  if (strcasecmp(addressee.c_str(), cfg.callsign) != 0) return false;  // not for us
-  String body = (c2 < 0) ? "" : messageBody(info);
+// Lo que se ha recibido para nosotros, por el cable (o el Bluetooth): la app y el
+// configurador lo necesitan para ensenar la respuesta de un nodo lejano.
+void avisaMensaje(const String &de, const String &para, const String &texto) {
+  if (tncActive()) return;   // el puerto es del programa de TNC: ya le llega la trama
+  JsonDocument d;
+  d["mensaje"]["de"] = de;
+  d["mensaje"]["para"] = para;
+  d["mensaje"]["texto"] = texto;
+  String s;
+  serializeJson(d, s);
+  protocolHostOut(s.c_str());
+}
 
-  // ★ AVISO POR VIBRACION de MENSAJE RECIBIDO (2026-09-15). Este mensaje YA es para
-  //   nosotros: la direccion se ha comprobado justo arriba. Pero hay dos clases de mensaje
-  //   que NO son "me han escrito" y tienen su propio aviso mas abajo:
-  //     - "ack"/"rej": son ACUSES de un mensaje nuestro (aviso HAP_ACUSE);
-  //     - las consultas ("?APRS?" y compania): son alguien preguntando por nosotros, y el
-  //       operador las quiere distinguir porque sirven para ENCONTRAR el nodo (HAP_BUSCAR).
-  {
-    String qv = body;
-    const int qb = qv.indexOf('{');
-    if (qb >= 0) qv = qv.substring(0, qb);   // una consulta puede traer numero: "?APRS?{123"
-    qv.trim();
-    String qu = qv;
-    qu.toUpperCase();
-    const bool esAcuse = body.startsWith("ack") || body.startsWith("rej");
-    const bool esConsulta = (qv.length() > 0 && qv[0] == '?') || qu == "H" || qu == "HELP";
-    if (!esAcuse && !esConsulta) hapticAviso(HAP_MENSAJE);
+const char *nombreDeRastreador(const DigiConfig &cfg);   // mas abajo
+
+// ¿Va para nosotros? El indicativo del nodo y, si esta haciendo de rastreador con el SSID del
+// perfil ("EA2OY-5"), tambien ese: es el que ven los demas en el mapa y al que escriben.
+bool esParaNosotros(const DigiConfig &cfg, const String &destinatario) {
+  if (strcasecmp(destinatario.c_str(), cfg.callsign) == 0) return true;
+  return cfg.mode != 0 && strcasecmp(destinatario.c_str(), nombreDeRastreador(cfg)) == 0;
+}
+
+// "ack07", "rej07" o "ack07}12". Un texto que empieza por esas letras ("rejas") no lo es.
+bool esAcuse(const char *t) {
+  if (strncmp(t, "ack", 3) != 0 && strncmp(t, "rej", 3) != 0) return false;
+  bool cifra = false;
+  int n = 0;
+  for (t += 3; isalnum((unsigned char)*t); t++, n++) cifra = cifra || isdigit((unsigned char)*t);
+  return cifra && n <= 5 && (*t == '\0' || *t == '}');
+}
+
+// El mismo mensaje otra vez, porque nuestro acuse no le llego: se le acusa de nuevo, pero no se
+// ensena ni se avisa dos veces.
+bool yaLeido(const String &de, const String &id, const String &texto) {
+  static struct { uint32_t hash, ms; } leidos[8];
+  static uint8_t sig = 0;
+  const String k = de + "{" + id + "|" + texto;
+  const uint32_t h = fnv1a(k.c_str(), k.length()) | 1u;
+  const uint32_t ahora = millis();
+  for (auto &l : leidos) {
+    if (l.hash != h || ahora - l.ms > 600000u) continue;
+    l.ms = ahora;
+    return true;
   }
+  leidos[sig] = {h, ahora};
+  sig = (uint8_t)((sig + 1) % 8);
+  return false;
+}
 
-  // APRS delivery ACK: a message ending in "{id" expects ":SENDER:ack<id>".
-  // Never ack an ack (loop protection).
-  int brace = body.indexOf('{');
-  if (brace >= 0 && !body.startsWith("ack") && !body.startsWith("rej")) {
-    String id = body.substring(brace + 1);
-    id.trim();
-    if (id.length() > 0) {
-      String ack = "ack";
-      ack += id;
-      remoteReply(cfg, sender, ack, true, false);  // acks carry no message id
+// Atiende un mensaje que ES para nosotros. Siempre queda consumido: nunca se repite.
+bool atiendeMensaje(DigiConfig &cfg, const String &sender, const String &addressee,
+                    const String &cuerpo) {
+  // "texto{id" o "texto{id}acuse" (APRS 1.1). El numero NO forma parte del texto: antes solo
+  // lo quitaban las consultas, y una orden mandada desde APRSdroid ("reboot confirm{12")
+  // no se entendia.
+  String body = cuerpo;
+  String id, acusado;
+  const int brace = body.indexOf('{');
+  if (brace >= 0) {
+    id = body.substring(brace + 1);
+    const int fin = id.indexOf('}');
+    if (fin >= 0) {
+      acusado = id.substring(fin + 1);
+      id = id.substring(0, fin);
     }
+    id.trim();
+    body = body.substring(0, brace);
   }
+  body.trim();
+  // "{12}07": de paso acusa nuestro mensaje 07 (APRS 1.1, reply-ack).
+  if (acusado.length() > 0 && isdigit((unsigned char)acusado[0]))
+    aprsMsgAcked(sender.c_str(), (uint16_t)atoi(acusado.c_str()), false);
 
   // Incoming ACK/REJ for our own messages: consume silently on the air (never
   // feed "ackNNN" to the CLI or we would ping-pong replies) but tell the
   // operator, who needs to know the message was delivered.
-  if (body.startsWith("ack") || body.startsWith("rej")) {
+  if (esAcuse(body.c_str())) {
     const bool rej = body.startsWith("rej");
-    const uint16_t id = (uint16_t)atoi(body.c_str() + 3);
-    if (!aprsMsgAcked(id, rej)) {
+    const uint16_t num = (uint16_t)atoi(body.c_str() + 3);
+    if (!aprsMsgAcked(sender.c_str(), num, rej)) {
       // Not one of ours (another operator's message): just tell the operator.
       flogLine("RX %s %s%s", sender.c_str(), rej ? "REJ " : "ACK ",
                body.c_str() + 3);
@@ -641,57 +743,129 @@ bool handleRemoteMessage(DigiConfig &cfg, const String &sender,
     return true;
   }
 
-  // APRS queries first (no manager ACL; the ON/OFF forms check it inside).
-  // Gate: "?...", or the CA2RXU-compatible aliases "H" / "HELP" / "?".
-  // A query may arrive with a message number ("?APRS?{123"): the reference
-  // firmware cuts at the brace before matching, and so do we now, or the exact
-  // comparison below would fail and the query would be treated as a command.
-  String q = body;
-  const int qBrace = q.indexOf('{');
-  if (qBrace >= 0) q = q.substring(0, qBrace);
-  q.trim();
-  String word = q;
+  // ORDEN FIRMADA. Solo dirigida al indicativo del NODO: el del perfil ("EA2OY-5") lo pueden
+  // estar usando a la vez varios nodos del mismo dueno, y obedecerian todos.
+  static RemOrden orden;
+  const bool conForma = remSepara(body.c_str(), orden);
+  const bool alNodo = strcasecmp(addressee.c_str(), cfg.callsign) == 0;
+  const RemVisto visto = (conForma && alNodo) ? remotoComprueba(cfg, sender.c_str(), orden)
+                                              : RemVisto::FirmaMala;
+  const bool firmada = conForma && alNodo && visto == RemVisto::Buena;
+
+  // APRS delivery ACK: a message ending in "{id" expects ":SENDER:ack<id>". Un nodo en
+  // silencio NO manda acuses, salvo a una orden firmada (es la que puede devolverle la voz).
+  if (id.length() > 0) remoteReply(cfg, sender, "ack" + id, firmada, false);
+
+  if (firmada) {
+    hapticAviso(HAP_MENSAJE);
+    remotoEntra(sender.c_str(), orden);
+    return true;
+  }
+  if (conForma) {
+    // Se dice por que no, una vez por minuto como mucho y solo si no esta en silencio.
+    flogLine("RX %s ORDEN rechazada (%u)", sender.c_str(), (unsigned)visto);
+    static uint32_t ultimoMs = 0;
+    if (ultimoMs == 0 || millis() - ultimoMs > 60000u) {
+      ultimoMs = millis() | 1u;
+      // Con su "R<num>", para que quien la mando sepa de que orden se habla.
+      String r = "R" + String((unsigned long)orden.num) + " ERR ";
+      if (!alNodo) r += String("mandala a ") + cfg.callsign;
+      else if (visto == RemVisto::Apagado) r += "control remoto apagado";
+      else if (visto == RemVisto::SinClave) r += "este nodo no tiene clave";
+      else r += "firma no valida";
+      remoteReply(cfg, sender, r, false);
+    }
+    return true;
+  }
+
+  // APRS queries (no manager ACL). Gate: "?...", or the CA2RXU-compatible aliases.
+  String word = body;
   word.toUpperCase();
-  const bool isQuery = (q.length() > 0 && q[0] == '?') || word == "H" ||
-                       word == "HELP";
-  if (isQuery) {
+  if ((body.length() > 0 && body[0] == '?') || word == "H" || word == "HELP") {
     // ★ Vibracion al recibir una CONSULTA (2026-09-15): es la forma de ENCONTRAR el nodo
     //   perdido -- se le pregunta por radio y el nodo avisa donde este. Se avisa tambien
     //   cuando las consultas estan desactivadas: entonces no contestara, pero el operador
     //   quiere enterarse igual de que alguien le esta llamando.
     hapticAviso(HAP_BUSCAR);
-    if (cfg.queriesEnabled) handleQuery(cfg, sender, word, isManager(cfg, sender));
+    if (cfg.queriesEnabled) handleQuery(cfg, sender, word);
     return true;  // addressed to us: never digipeated
   }
 
-  // Remote control (manager ACL + remoteEnabled): text from a manager IS a
-  // command, and its reply is the answer.
-  if (cfg.remoteEnabled && isManager(cfg, sender)) {
-    String reply = cliExecuteRemoto(cfg, body.c_str());
-    if (reply.length() > 0) {
-      flogLine("RX %s CMD %s", sender.c_str(), body.c_str());
-      remoteReply(cfg, sender, reply);
-    }
+  // Lecturas sin firma, solo a los indicativos de la lista: "status" y nada mas. Una cada
+  // 10 s. Lo que no sea exactamente una de esas palabras es TEXTO, y al texto no se le
+  // contesta: dos nodos que se contestaban "ERR: comando desconocido" el uno al otro no
+  // paraban nunca.
+  if (cfg.remoteEnabled && remLecturaSuelta(body.c_str()) && isManager(cfg, sender)) {
+    static uint32_t ultimaMs = 0;
+    if (ultimaMs != 0 && millis() - ultimaMs < 10000u) return true;
+    ultimaMs = millis() | 1u;
+    flogLine("RX %s CMD %s", sender.c_str(), body.c_str());
+    remoteReply(cfg, sender, cliExecuteRemoto(cfg, body.c_str()));
     return true;
   }
 
-  // Plain text from anybody else: show it to the operator and keep it in the
-  // trip log. Returning false leaves the digipeat decision untouched (CA2RXU
-  // repeats messages addressed to us that it cannot handle).
+  // Plain text: show it to the operator and keep it in the trip log. NO se repite: ya ha
+  // llegado a su destino y le hemos mandado el acuse. (Antes si se repetia, por parecerse a
+  // CA2RXU: era aire gastado, y pisaba los trozos siguientes de una respuesta larga.)
+  if (id.length() > 0 && yaLeido(sender, id, body)) return true;
+  hapticAviso(HAP_MENSAJE);
   flogLine("RX %s MSG <- %s", sender.c_str(), body.c_str());
-  String p = "MSG ";
-  p += sender;
-  p += '\n';
-  p += body.substring(0, 40);
-  displayPopup(p.c_str());
-  return false;
+  avisaMensaje(sender, addressee, body);
+  displayMensaje(sender.c_str(), body.c_str());
+  return true;
 }
+
+// true = era para nosotros y ya esta atendido; false = que quien llama lo repita.
+bool handleRemoteMessage(DigiConfig &cfg, const String &sender, const String &info) {
+  const int c2 = info.indexOf(':', 1);
+  String addressee = (c2 < 0) ? info.substring(1) : info.substring(1, c2);
+  addressee.trim();
+  if (!esParaNosotros(cfg, addressee)) return false;
+  snprintf(gComo, sizeof(gComo), "%s", addressee.c_str());   // contesta quien fue llamado
+  for (char *p = gComo; *p; p++) *p = (char)toupper(*p);
+  const bool hecho =
+      atiendeMensaje(cfg, sender, addressee, (c2 < 0) ? String("") : messageBody(info));
+  gComo[0] = '\0';
+  return hecho;
+}
+
 // --- heard stations ring (Phase E: ?APRSD + OLED stations scene) ---
 HeardStation gHeard[kHeardSize];
 uint8_t gHeardHead = 0;
 uint8_t gHeardUsed = 0;
 
-int digit(char c) { return (c >= '0' && c <= '9') ? c - '0' : -1; }
+// Un espacio es un digito que la estacion ha ocultado (ambiguedad): se toma el centro del hueco.
+int digit(char c) { return (c >= '0' && c <= '9') ? c - '0' : (c == ' ') ? 5 : -1; }
+int decena(char c) { return c == ' ' ? 3 : digit(c); }
+
+// Mic-E (APRS101 cap. 10): la latitud va en el destino y la longitud en los tres primeros bytes.
+// Lo usan los Kenwood y Yaesu y, a eleccion, el tracker de CA2RXU.
+bool posicionMicE(const char *destino, const char *info, double &lat, double &lon) {
+  if ((info[0] != '`' && info[0] != '\'') || strlen(info) < 9 || strlen(destino) < 6) return false;
+  int d[6];
+  for (int i = 0; i < 6; i++) {
+    const char c = destino[i];
+    if (c >= '0' && c <= '9') d[i] = c - '0';
+    else if (c >= 'A' && c <= 'J') d[i] = c - 'A';
+    else if (c >= 'P' && c <= 'Y') d[i] = c - 'P';
+    else if (c == 'K' || c == 'L' || c == 'Z') d[i] = i == 2 ? 3 : 5;   // digito oculto
+    else return false;
+  }
+  const int minutos = d[2] * 10 + d[3];
+  int g = (uint8_t)info[1] - 28 + (destino[4] >= 'P' ? 100 : 0);
+  if (g >= 190) g -= 190;
+  else if (g >= 180) g -= 80;
+  int m = (uint8_t)info[2] - 28;
+  if (m >= 60) m -= 60;
+  const int c = (uint8_t)info[3] - 28;
+  if (minutos > 59 || g < 0 || g > 179 || m < 0 || m > 59 || c < 0 || c > 99) return false;
+  lat = d[0] * 10 + d[1] + (minutos + (d[4] * 10 + d[5]) / 100.0) / 60.0;
+  lon = g + (m + c / 100.0) / 60.0;
+  if (lat > 90.0) return false;
+  if (destino[3] < 'P') lat = -lat;
+  if (destino[5] >= 'P') lon = -lon;
+  return true;
+}
 
 // Parse an uncompressed APRS position from an info field (types ! = / @).
 // Falls back to the compressed Base91 format when the field is not
@@ -715,13 +889,13 @@ bool parsePosition(const char *info, double &lat, double &lon) {
     if (p[8] != '/' && p[8] != '\\') return false;
 
     int d1 = digit(p[0]), d2 = digit(p[1]);
-    int m1 = digit(p[2]), m2 = digit(p[3]), f1 = digit(p[5]), f2 = digit(p[6]);
+    int m1 = decena(p[2]), m2 = digit(p[3]), f1 = digit(p[5]), f2 = digit(p[6]);
     if (d1 < 0 || d2 < 0 || m1 < 0 || m2 < 0 || f1 < 0 || f2 < 0) return false;
     lat = d1 * 10 + d2 + (m1 * 10 + m2) / 60.0 + (f1 * 10 + f2) / 6000.0;
     if (p[7] == 'S') lat = -lat;
 
     int D1 = digit(p[9]), D2 = digit(p[10]), D3 = digit(p[11]);
-    int M1 = digit(p[12]), M2 = digit(p[13]), F1 = digit(p[15]), F2 = digit(p[16]);
+    int M1 = decena(p[12]), M2 = digit(p[13]), F1 = digit(p[15]), F2 = digit(p[16]);
     if (D1 < 0 || D2 < 0 || D3 < 0 || M1 < 0 || M2 < 0 || F1 < 0 || F2 < 0) return false;
     lon = D1 * 100 + D2 * 10 + D3 + (M1 * 10 + M2) / 60.0 + (F1 * 10 + F2) / 6000.0;
     if (p[17] == 'W') lon = -lon;
@@ -730,6 +904,8 @@ bool parsePosition(const char *info, double &lat, double &lon) {
 
   // Compressed Base91: symbol table char + 4 lat + 4 lon.
   if ((size_t)idx + 9 > n) return false;
+  const char t = p[0];   // un texto cualquiera ("!hola a todos") no es una posicion
+  if (t != '/' && t != '\\' && !(t >= 'A' && t <= 'Z') && !(t >= 'a' && t <= 'j')) return false;
   const char *q = p + 1;
   uint32_t v = 0;
   for (int i = 0; i < 4; i++) {
@@ -748,15 +924,17 @@ bool parsePosition(const char *info, double &lat, double &lon) {
   return true;
 }
 
-void heardPush(const char *call, float rssi, float snr, const char *info) {
+void heardPush(const char *call, float rssi, float snr, const char *destino, const char *info,
+               bool directa) {
   double lat = 0.0, lon = 0.0;
-  bool hasPos = parsePosition(info, lat, lon);
+  bool hasPos = parsePosition(info, lat, lon) || posicionMicE(destino, info, lat, lon);
 
   for (uint8_t i = 0; i < gHeardUsed; i++) {
     if (strcmp(gHeard[i].call, call) == 0) {
       gHeard[i].rssi = rssi;
       gHeard[i].snr = snr;
       gHeard[i].ms = millis();
+      gHeard[i].directa = directa;
       if (hasPos) {
         gHeard[i].hasPos = true;
         gHeard[i].lat = lat;
@@ -772,6 +950,7 @@ void heardPush(const char *call, float rssi, float snr, const char *info) {
   e.snr = snr;
   e.ms = millis();
   e.hasPos = hasPos;
+  e.directa = directa;
   e.lat = lat;
   e.lon = lon;
   gHeardHead = (gHeardHead + 1) % kHeardSize;
@@ -799,7 +978,7 @@ void printDigiLog(const String &sender, const String &text) {
 String aprsQueryText(DigiConfig &cfg, const String &q) {
   String out;
   gReplyCapture = &out;
-  handleQuery(cfg, "TEST", q, false);
+  handleQuery(cfg, "TEST", q);
   gReplyCapture = nullptr;
   return out;
 }
@@ -823,7 +1002,76 @@ bool aprsInjectMessage(DigiConfig &cfg, const char *from, const char *to,
   return handleRemoteMessage(cfg, String(from), info);
 }
 
-void aprsBindConfig(DigiConfig *cfg) { gCfg = cfg; }
+void aprsBindConfig(DigiConfig *cfg) {
+  gCfg = cfg;
+  // Empezar siempre por 000 hacia que, tras un reinicio, el otro tomase lo nuevo por repetido.
+  gMsgId = (uint16_t)random(1000);
+}
+
+#ifdef CON_IGATE
+AprsInternet aprsMensajeDeInternet(DigiConfig &cfg, const char *autor, const char *info) {
+  const String de = autor, texto = info;
+  if (!callsignValid(autor) || strcasecmp(autor, cfg.callsign) == 0 || isBlacklisted(cfg, de))
+    return AprsInternet::Descartado;
+  // La misma memoria que la radio: el mismo mensaje por los dos sitios se atiende una vez.
+  if (dedupeCheckAndInsert(de, texto.substring(1))) return AprsInternet::Descartado;
+  String para = texto.substring(1, 10);
+  para.trim();
+  if (!esParaNosotros(cfg, para)) return AprsInternet::DeOtro;
+  igateAnotaVia(autor, true);
+  handleRemoteMessage(cfg, de, texto);
+  return AprsInternet::Atendido;
+}
+
+bool aprsEsNuestra(const DigiConfig &cfg, const char *trama) {
+  const char *m = strchr(trama, '>');
+  if (m == nullptr) return false;
+  const size_t n = (size_t)(m - trama);
+  const char *t = nombreDeRastreador(cfg);
+  return (n == strlen(cfg.callsign) && strncmp(trama, cfg.callsign, n) == 0) ||
+         (cfg.mode != 0 && n == strlen(t) && strncmp(trama, t, n) == 0);
+}
+
+void aprsRuta(const DigiConfig &cfg, char *out, size_t n) {
+  snprintf(out, n, "%s", effectivePath(cfg).c_str());
+}
+
+void aprsBalizaInternet(const DigiConfig &cfg) {
+  if (cfg.mode != 0 || cfg.gpsInDigi || !aprsCanBeacon(cfg)) return;
+  static SensorReadings r;
+  sensorsRead(r);
+  char frame[256];
+  const size_t n = aprsBuildBeacon(cfg, frame, sizeof(frame), r);
+  if (n && igateSalida(cfg, frame, n) != IgSalida::No) flogLine("TX BCN internet %ub", (unsigned)n);
+}
+#endif
+
+void aprsResponde(const DigiConfig &cfg, const String &para, const String &texto,
+                  bool aunqueMudo) {
+  remoteReply(cfg, para, texto, aunqueMudo);
+}
+
+bool aprsRespuestasPendientes() { return gRespN > 0; }
+
+void aprsRespuestasTick(const DigiConfig &cfg, uint32_t now) {
+  if (gRespN == 0 || (int32_t)(now - gRespProximaMs) < 0) return;
+  Respuesta &r = gResp[0];
+  char texto[kRemTextoMax + 6];
+  snprintf(texto, sizeof(texto), "%s{%03u", r.texto, (unsigned)(gMsgId % 1000));
+#ifdef CON_IGATE
+  const bool porRed = igatePorInternet(r.para);
+#endif
+  const int16_t st = mandaMensaje(cfg, r.desde, r.para, texto, r.aunqueMudo);
+  gRespProximaMs = millis() + kHuecoRespuestaMs;
+#ifdef CON_IGATE
+  if (porRed) gRespProximaMs = millis() + 1000;   // por Internet no hay nadie a quien pisar
+#endif
+  // Canal ocupado o radio que no puede: se intenta tres veces. Un "en silencio" no se repite.
+  if (st != RADIOLIB_ERR_NONE && st != -102 && st != -103 && ++r.intentos < 3) return;
+  gMsgId++;
+  for (uint8_t i = 1; i < gRespN; i++) gResp[i - 1] = gResp[i];
+  gRespN--;
+}
 
 uint32_t aprsDigiCount() { return gDigiCount; }
 
@@ -847,7 +1095,7 @@ namespace {
 // (El nombre se queda como estaba a proposito: ya se usaba en seis sitios.)
 bool callsignBeaconOk(const DigiConfig &cfg) {
   if (strlen(cfg.callsign) < 3) return false;
-  if (strncasecmp(cfg.callsign, "NOCALL", 6) == 0) return false;
+  if (ax25SinIndicativo(cfg.callsign)) return false;
   if (!ax25ValidAddress(cfg.callsign)) return false;
   return true;
 }
@@ -873,6 +1121,9 @@ const char *profileTxSource(const DigiConfig &cfg) {
   }
   return out;
 }
+
+// Con que nombre sale el rastreador (lo usa esParaNosotros, mas arriba).
+const char *nombreDeRastreador(const DigiConfig &cfg) { return profileTxSource(cfg); }
 
 // ★★ ICONO DEL MAPA POR PERFIL DE USO (2026-09-15) ★★
 //
@@ -970,7 +1221,7 @@ void appendWx(String &s, const DigiConfig &cfg, const SensorReadings &r) {
   s += buf;
 }
 
-// Standard APRS weather data block (".../...g...tTTThHHbPPPPP"). It belongs to a
+// Standard APRS weather data block ("c...s...g...tTTThHHbPPPPP"). It belongs to a
 // WEATHER packet, not to the comment of a position: that is why findu/aprs.fi
 // ignored it before. Missing readings stay as dots (APRS101: unknown values are
 // expressed as a series of dots).
@@ -988,7 +1239,7 @@ size_t buildWxBlock(const DigiConfig &cfg, const SensorReadings &r, char *out,
   char humStr[12] = "..";
   if (r.humOk) {
     int hum = (int)lroundf(r.hum);
-    if (hum < 0) hum = 0;
+    if (hum < 1) hum = 1;
     if (hum >= 100) hum = 0;  // APRS: "00" means 100 %
     snprintf(humStr, sizeof(humStr), "%02d", hum);
   }
@@ -997,7 +1248,7 @@ size_t buildWxBlock(const DigiConfig &cfg, const SensorReadings &r, char *out,
     float p = r.pressHpa + cfg.heightCorrectionM / 8.2296f;
     snprintf(presStr, sizeof(presStr), "%05d", (int)lroundf(p * 10.0f));
   }
-  int n = snprintf(out, maxLen, ".../...g...t%sh%sb%s", tempStr, humStr, presStr);
+  int n = snprintf(out, maxLen, "c...s...g...t%sh%sb%s", tempStr, humStr, presStr);
   return (n > 0) ? (size_t)n : 0;
 }
 
@@ -1047,6 +1298,16 @@ String batteryText(const DigiConfig &cfg, float bv, bool usbPresent) {
   }
   if (mv < cfg.sleepCutMv) s += " DORMIR";
   return s;
+}
+
+// El comentario en una de cada `commentEvery` balizas automaticas (idea vista en el firmware de
+// CA2RXU): a SF12 un comentario de 30 letras son ~1 s mas de aire en cada una. La primera tras
+// encender y las que se mandan a mano lo llevan siempre.
+bool gConComentario = true;
+void decideComentario(const DigiConfig &cfg, bool siempre) {
+  static uint8_t cuenta = 0;
+  gConComentario = siempre || cuenta == 0;
+  if (!siempre) cuenta = (uint8_t)((cuenta + 1) % (cfg.commentEvery > 1 ? cfg.commentEvery : 1));
 }
 
 void appendLowBat(String &s, const DigiConfig &cfg, const SensorReadings &r) {
@@ -1102,7 +1363,7 @@ size_t aprsBuildBeacon(const DigiConfig &cfg, char *out, size_t maxLen,
   s += ">";
   s += destOf(cfg);
   s += effectivePath(cfg);
-  s += ":!";
+  s += ":=";   // "=" y no "!": esta estacion admite mensajes (APRS101 cap. 8)
   s += pos;
   s += iconCode;
 
@@ -1114,7 +1375,7 @@ size_t aprsBuildBeacon(const DigiConfig &cfg, char *out, size_t maxLen,
   if (cfg.wxSensorActive) appendWx(s, cfg, r);
   appendChipTemp(s, cfg, r);  // inside-the-box temperature, always available
   appendLowBat(s, cfg, r);    // "BAT BAJA" when running on a low battery
-  if (cfg.comment[0] != '\0') s += cfg.comment;
+  if (cfg.comment[0] != '\0' && gConComentario) s += cfg.comment;
   if (cfg.sendBatteryTelemetry) appendPower(s, r);
 
   if (s.length() >= maxLen) return 0;
@@ -1132,6 +1393,7 @@ int16_t aprsSendBeacon(const DigiConfig &cfg, const char *banner, bool manual) {
   sensorsRead(read);
 
   char frame[256];
+  decideComentario(cfg, manual || (banner && banner[0]));
   size_t len = aprsBuildBeacon(cfg, frame, sizeof(frame), read, banner);
   if (len == 0) return -100;
 
@@ -1201,18 +1463,36 @@ int16_t aprsSendBannerBeacon(const DigiConfig &cfg, const char *text) {
   return aprsSendBeacon(cfg, text);
 }
 
-// Positionless weather report: "_DDHHMMz" + the standard weather block. It has
+// Positionless weather report: "_MMDDHHMM" (APRS101 cap. 12, UTC) + the standard weather block. It has
 // no position and no symbol, so aprs.fi / findu record the readings as coming
 // from this station WITHOUT changing its digipeater/car symbol. This is the
 // packet that makes weather charts appear (the old comment-embedded block was
 // ignored: "no weather reports for...").
+namespace {
+// Mes, dia, hora y minuto UTC para los paquetes que los llevan: del GPS o, con iGate, de Internet.
+struct Sello { uint8_t utcMonth, utcDay, utcH, utcM; };
+bool selloAhora(Sello &s) {
+  const GpsData &g = gpsGet();
+  s = {g.utcMonth, g.utcDay, g.utcH, g.utcM};
+  if (g.timeValid && g.dateValid) return true;
+#ifdef CON_IGATE
+  struct tm t;
+  if (igateHora(&t)) {
+    s = {(uint8_t)(t.tm_mon + 1), (uint8_t)t.tm_mday, (uint8_t)t.tm_hour, (uint8_t)t.tm_min};
+    return true;
+  }
+#endif
+  return false;
+}
+}  // namespace
+
 int16_t aprsSendWeather(const DigiConfig &cfg) {
   // Scheduled in the main loop and offered by the CLI/web panel; the KISS rule
   // wins here (see autoBeaconAllowed) and the CLI reports the refusal.
   if (!autoBeaconAllowed()) return -100;
   if (!cfg.wxSensorActive) return -100;
-  const GpsData &g = gpsGet();
-  if (!g.timeValid || !g.dateValid) return -110;  // the format needs the stamp
+  Sello g;
+  if (!selloAhora(g)) return -110;  // the format needs the stamp
   static SensorReadings read;
   sensorsRead(read);
   if (!read.wxOk) return -100;
@@ -1221,10 +1501,10 @@ int16_t aprsSendWeather(const DigiConfig &cfg) {
   if (buildWxBlock(cfg, read, block, sizeof(block)) == 0) return -100;
 
   char frame[128];
-  int n = snprintf(frame, sizeof(frame), "%s>%s%s:_%02u%02u%02uz%s",
+  int n = snprintf(frame, sizeof(frame), "%s>%s%s:_%02u%02u%02u%02u%s",
                    cfg.callsign, destOf(cfg), effectivePath(cfg).c_str(),
-                   (unsigned)g.utcDay, (unsigned)g.utcH, (unsigned)g.utcM,
-                   block);
+                   (unsigned)g.utcMonth, (unsigned)g.utcDay, (unsigned)g.utcH,
+                   (unsigned)g.utcM, block);
   if (n <= 0 || (size_t)n >= sizeof(frame)) return -100;
   int16_t st = aprsSendTextFrame(cfg, frame, (size_t)n);
   if (st == RADIOLIB_ERR_NONE) {
@@ -1236,19 +1516,32 @@ int16_t aprsSendWeather(const DigiConfig &cfg) {
 
 // Message started by the operator (CLI / web / menu): respects the TX mute and
 // carries a message number so the peer can acknowledge it.
-// Pending message waiting for its ack (APRS101 chapter 14: resend the same
-// message, with the same number, every 30 s until acknowledged).
+// Pending message waiting for its ack: the same message, with the same number, is
+// resent 60 s later and then every 120 s until acknowledged. It was every 30 s, but
+// an ack coming back from the Internet (radio -> iGate -> APRS-IS -> service and
+// back) takes longer than that: the repeat was wasted air and the service answered
+// it as a duplicate (seen by F4LEK with APRS2SOTA).
 namespace {
-constexpr uint32_t kMsgRetryMs = 30000;
+constexpr uint32_t kMsgRetryPrimeroMs = 60000;
+constexpr uint32_t kMsgRetryMs = 120000;
 struct PendingMsg {
   bool active = false;
   char to[12] = "";
-  char text[64] = "";
+  char text[204] = "";   // entero: un reintento recortado estropearia la firma de una orden
   uint16_t id = 0;
   uint8_t tries = 0;   // transmissions already made
   uint32_t nextMs = 0;
 };
 PendingMsg gPend;
+
+// Aviso por el cable (o el Bluetooth) de que un mensaje nuestro ha llegado, o no.
+void avisaAcuse(const char *de, uint16_t id, bool ok) {
+  if (tncActive()) return;
+  char b[80];
+  snprintf(b, sizeof(b), "{\"acuse\":{\"de\":\"%s\",\"id\":%u,\"ok\":%s}}", de, (unsigned)id,
+           ok ? "true" : "false");
+  protocolHostOut(b);
+}
 }  // namespace
 
 bool aprsMsgPending(char *to, size_t toLen, uint16_t *id, uint8_t *tries) {
@@ -1263,13 +1556,14 @@ bool aprsMsgPending(char *to, size_t toLen, uint16_t *id, uint8_t *tries) {
 }
 
 // An ack (or rej) came back: is it for the message we are waiting on?
-bool aprsMsgAcked(uint16_t id, bool rejected) {
-  if (!gPend.active || id != gPend.id) return false;
+bool aprsMsgAcked(const char *de, uint16_t id, bool rejected) {
+  if (!gPend.active || id != gPend.id || strcasecmp(de, gPend.to) != 0) return false;
   flogLine("RX %s %s %03u (%u intentos)", gPend.to, rejected ? "REJ" : "ACK",
            (unsigned)id, (unsigned)gPend.tries);
   String p = rejected ? "RECHAZADO " : "ACUSE ";
   p += gPend.to;
   displayPopup(p.c_str());
+  avisaAcuse(gPend.to, id, !rejected);
   // ★ Vibracion al ACUSE de un mensaje nuestro (2026-09-15): zumbido, distinto de todos los
   //   clics. Es la confirmacion de que el mensaje HA LLEGADO (o de que lo han rechazado).
   hapticAviso(HAP_ACUSE);
@@ -1288,6 +1582,7 @@ void aprsMsgTick(const DigiConfig &cfg, uint32_t now) {
     String p = "SIN ACUSE ";
     p += gPend.to;
     displayPopup(p.c_str());
+    avisaAcuse(gPend.to, gPend.id, false);
     gPend.active = false;
     return;
   }
@@ -1336,12 +1631,12 @@ int16_t aprsSendMessage(const DigiConfig &cfg, const char *to, const char *text)
     gPend.active = true;
     strncpy(gPend.to, to, sizeof(gPend.to) - 1);
     gPend.to[sizeof(gPend.to) - 1] = '\0';
-    strncpy(gPend.text, body.substring(0, body.length() - 4).c_str(),
+    strncpy(gPend.text, body.substring(0, body.lastIndexOf('{')).c_str(),
             sizeof(gPend.text) - 1);
     gPend.text[sizeof(gPend.text) - 1] = '\0';
     gPend.id = mid;
     gPend.tries = 1;
-    gPend.nextMs = millis() + kMsgRetryMs;
+    gPend.nextMs = millis() + kMsgRetryPrimeroMs;
   }
   return st;
 }
@@ -1367,23 +1662,44 @@ int16_t aprsSendBulletin(const DigiConfig &cfg, const char *text, char group) {
 }
 
 // APRS object (APRS101 chapter 11): ";NAME     *DDHHMMz" + position + symbol +
-// comment. It appears on every map as a separate item. kill=true sends the
-// same name marked with '_' and no position, which removes it everywhere.
+// comment. It appears on every map as a separate item. kill=true sends the same
+// name marked with '_': the position travels too (without it the packet is not a
+// valid object and nobody removes it); it is the one of the last time we sent it.
+// Sin reloj se usa 111111z, que en APRS quiere decir "objeto sin hora".
 int16_t aprsSendObject(const DigiConfig &cfg, const char *name, double lat,
                        double lon, const char *comment, bool kill) {
   if (name == nullptr || name[0] == '\0') return -100;
   if (!callsignBeaconOk(cfg)) return -100;
-  const GpsData &g = gpsGet();
-  if (!kill && !(g.timeValid && g.dateValid)) return -100;  // stamp needs a clock
+  Sello g;
   char nm[10];
   snprintf(nm, sizeof(nm), "%-9.9s", name);
-  char t[16];
-  snprintf(t, sizeof(t), "%02u%02u%02uz", (unsigned)g.utcDay, (unsigned)g.utcH,
-           (unsigned)g.utcM);
+  char t[16] = "111111z";
+  if (selloAhora(g))
+    snprintf(t, sizeof(t), "%02u%02u%02uz", (unsigned)g.utcDay, (unsigned)g.utcH,
+             (unsigned)g.utcM);
+  static struct { char nombre[10]; double lat, lon; } puestos[4];
+  static uint8_t sig = 0;
+  int cual = -1;
+  for (int i = 0; i < 4; i++)
+    if (strcmp(puestos[i].nombre, nm) == 0) cual = i;
+  if (kill) {
+    lat = cual >= 0 ? puestos[cual].lat : (double)cfg.latitude;
+    lon = cual >= 0 ? puestos[cual].lon : (double)cfg.longitude;
+  } else {
+    if (cual < 0) {
+      cual = sig;
+      sig = (uint8_t)((sig + 1) % 4);
+    }
+    snprintf(puestos[cual].nombre, sizeof(puestos[cual].nombre), "%s", nm);
+    puestos[cual].lat = lat;
+    puestos[cual].lon = lon;
+  }
+  char pos[24];
+  encodePosition(lat, lon, pos, sizeof(pos), cfg.overlay[0], 0);
   char frame[256];
   if (kill) {
-    int n = snprintf(frame, sizeof(frame), "%s>%s%s:;%s_%s", cfg.callsign, destOf(cfg),
-                     effectivePath(cfg).c_str(), nm, t);
+    int n = snprintf(frame, sizeof(frame), "%s>%s%s:;%s_%s%s%c", cfg.callsign,
+                     destOf(cfg), effectivePath(cfg).c_str(), nm, t, pos, cfg.symbol);
     if (n <= 0 || (size_t)n >= sizeof(frame)) return -100;
     int16_t st = aprsSendTextFrame(cfg, frame, (size_t)n);
     if (st == RADIOLIB_ERR_NONE) {
@@ -1392,8 +1708,6 @@ int16_t aprsSendObject(const DigiConfig &cfg, const char *name, double lat,
     }
     return st;
   }
-  char pos[24];
-  encodePosition(lat, lon, pos, sizeof(pos), cfg.overlay[0], 0);
   int n = snprintf(frame, sizeof(frame), "%s>%s%s:;%s*%s%s%c%s", cfg.callsign,
                    destOf(cfg), effectivePath(cfg).c_str(), nm, t, pos, cfg.symbol,
                    (comment != nullptr) ? comment : "");
@@ -1540,7 +1854,7 @@ int16_t aprsSendTrackerBeacon(const DigiConfig &cfg, const GpsData &g, char why,
              (unsigned)g.utcH, (unsigned)g.utcM);
     s += t;
   } else {
-    s += "!";  // no clock (or no date yet): plain position report
+    s += "=";  // no clock (or no date yet); "=" y no "!": admite mensajes
   }
   if (cfg.compressedPos) {
     s += comp;
@@ -1550,8 +1864,8 @@ int16_t aprsSendTrackerBeacon(const DigiConfig &cfg, const GpsData &g, char why,
     if (g.speedKmh >= 2.0f) {
       char cs[16];
       // fix #6: CSE/SPD must hug the symbol (no leading space) or aprs.fi
-      // will not parse speed/course.
-      snprintf(cs, sizeof(cs), "%03d/%03d", (int)g.courseDeg,
+      // will not parse speed/course. El norte es 360: 000 quiere decir "no se sabe".
+      snprintf(cs, sizeof(cs), "%03d/%03d", (int)g.courseDeg % 360 ? (int)g.courseDeg % 360 : 360,
                (int)(g.speedKmh / 1.852f + 0.5f));
       s += cs;
     }
@@ -1584,7 +1898,8 @@ int16_t aprsSendTrackerBeacon(const DigiConfig &cfg, const GpsData &g, char why,
   if (cfg.wxSensorActive) appendWx(s, cfg, read);
   appendChipTemp(s, cfg, read);
   appendLowBat(s, cfg, read);
-  if (cfg.comment[0] != '\0') s += cfg.comment;
+  decideComentario(cfg, manual || lastKnown || why == 'M' || (banner && banner[0]));
+  if (cfg.comment[0] != '\0' && gConComentario) s += cfg.comment;
   if (cfg.sendBatteryTelemetry) appendPower(s, read);
 
   if (s.length() == 0 || s.length() >= 255) return -100;
@@ -1620,6 +1935,7 @@ int16_t aprsSendTrackerBeacon(const DigiConfig &cfg, const GpsData &g, char why,
     }
   }
 
+  if (st == -102) return st;   // en silencio: no ha salido nada, no hay nada que apuntar
   flogLine("TX TRK %.5f,%.5f %.1fkm/h %.0fdeg %.0fm %ub %s %c", g.lat, g.lon,
            g.speedKmh, g.courseDeg, g.altM, (unsigned)s.length(),
            (st == RADIOLIB_ERR_NONE) ? "ok" : "err", reason);
@@ -1627,7 +1943,7 @@ int16_t aprsSendTrackerBeacon(const DigiConfig &cfg, const GpsData &g, char why,
 }
 
 int16_t aprsSendTextFrame(const DigiConfig &cfg, const char *frame, size_t len,
-                          bool bypassMute, bool useCad) {
+                          bool bypassMute, bool useCad, bool talCual) {
   // ★★ FILTRO DE 7 BITS: APRS ES TEXTO ASCII IMPRIMIBLE (2026-09-15) ★★
   // Va lo PRIMERO, antes incluso del mute y del indicativo, porque es lo que
   // garantiza que "lo que se transmite" y "lo que el registro cuenta" sean lo
@@ -1638,18 +1954,32 @@ int16_t aprsSendTextFrame(const DigiConfig &cfg, const char *frame, size_t len,
   // ningun texto puede colarse con un byte que un iGate o un cliente estricto
   // interprete como fin de trama. Un byte fuera de 0x20..0x7E (una letra
   // acentuada, una enie, un caracter de control) se sustituye por '.'.
+  // ★ LO AJENO (talCual: lo que se repite y lo que manda un programa por KISS) NO se cambia: un
+  // Mic-E lleva bytes de control en la posicion y un comentario puede venir en UTF-8. Hasta el
+  // b166 se repetia estropeado, y encima contaba como otro paquete. Solo se quita el fin de linea.
   // NO se toca la estructura: '>' ':' ',' siguen intactos, asi que el sobre
   // "SRC>DST,PATH:info" no se altera.
   char clean[260];
   if (len >= sizeof(clean)) return -100;  // no cabe ni en el peor caso
   memcpy(clean, frame, len);
   clean[len] = '\0';
-  for (size_t i = 0; i < len; i++) {
-    const unsigned char c = (unsigned char)clean[i];
-    if (c < 0x20 || c > 0x7E) clean[i] = '.';
+  if (talCual) {
+    while (len > 0 && (clean[len - 1] == '\r' || clean[len - 1] == '\n')) len--;
+    for (size_t i = 0; i < len; i++)
+      if (clean[i] == '\0' || clean[i] == '\r' || clean[i] == '\n') clean[i] = '.';
+  } else {
+    len = ax25SoloAscii(clean);
   }
+  clean[len] = '\0';
   frame = clean;
 
+#ifdef CON_IGATE
+  // Lo nuestro va tambien a Internet. En silencio (o si las balizas van solo por Internet) ahi
+  // acaba, y cuenta como mandado.
+  const IgSalida red = callsignBeaconOk(cfg) ? igateSalida(cfg, frame, len) : IgSalida::No;
+  if (red == IgSalida::SoloInternet || (red == IgSalida::Subida && cfg.txDisabled && !bypassMute))
+    return RADIOLIB_ERR_NONE;
+#endif
   if (cfg.txDisabled && !bypassMute) {
     diagTxFrame(frame, len, -102);  // muted (fail closed)
     return -102;
@@ -1683,7 +2013,12 @@ int16_t aprsSendTextFrame(const DigiConfig &cfg, const char *frame, size_t len,
   // busy (do not stomp on other stations). Back-to-back frames skip CAD.
   if (useCad && cfg.cadActive && radioReady()) {
     bool freeCh = false;
+    const uint32_t t0 = millis();
     for (int i = 0; i < 6; i++) {
+      // Si esta entrando un paquete, que entre entero. 10 s en TOTAL, no por intento: con el
+      // canal muy cargado el nodo se quedaria un minuto sin atender el boton.
+      const uint32_t van = millis() - t0;
+      if (van < 10000) radioEsperaRecepcion(10000 - van);
       if (radioScanChannel() == RADIOLIB_CHANNEL_FREE) {
         freeCh = true;
         break;
@@ -1693,10 +2028,22 @@ int16_t aprsSendTextFrame(const DigiConfig &cfg, const char *frame, size_t len,
     if (!freeCh) {
       diagTxFrame(frame, len, -101);
       radioRestartRx();
+#ifdef CON_IGATE
+      // Un mensaje que ya ha salido por Internet va en camino: que se espere su acuse.
+      const char *dp = strchr(frame, ':');
+      if (red == IgSalida::Subida && dp && dp[1] == ':') return RADIOLIB_ERR_NONE;
+#endif
       return -101;
     }
   }
   int16_t st = radioSendFrame(payload, len + kPrefix);
+  if (st == RADIOLIB_ERR_NONE && talCual) {
+    // Lo que manda la aplicacion puede llevar otro indicativo: si otro repetidor nos lo
+    // devuelve, no se repite.
+    const String t = frame;
+    const int gt = t.indexOf('>'), dp = t.indexOf(':');
+    if (gt > 0 && dp > gt) tramaRepetida(t, gt, dp);
+  }
   diagTxFrame(frame, len, st);
   return st;
 }
@@ -1736,16 +2083,20 @@ int16_t aprsSendTelemetryMeta(const DigiConfig &cfg) {
   // Telemetry metadata must be an APRS message to ourselves
   // ("::CALLSIGN :PARM...") or aprs.fi cannot associate PARM/UNIT/EQNS/BITS
   // with the T# stream.
+  // Con la misma ruta que los valores: sin ella, un nodo que llega a Internet por un repetidor
+  // salia en los mapas con numeros sin nombre ni unidades.
+  const String ruta = effectivePath(cfg);
   char addr[16];
   snprintf(addr, sizeof(addr), "%-9s", cfg.callsign);
   char msg[160];
-  int n = snprintf(msg, sizeof(msg), "%s>%s::%s:%s", cfg.callsign, destOf(cfg), addr,
-                   parm);
+  int n = snprintf(msg, sizeof(msg), "%s>%s%s::%s:%s", cfg.callsign, destOf(cfg),
+                   ruta.c_str(), addr, parm);
   if (n <= 0 || (size_t)n >= sizeof(msg)) return -100;
   int16_t st = aprsSendTextFrame(cfg, msg, (size_t)n, false, true);
   if (st != RADIOLIB_ERR_NONE) return st;
   for (const char *m : kMeta) {
-    n = snprintf(msg, sizeof(msg), "%s>%s::%s:%s", cfg.callsign, destOf(cfg), addr, m);
+    n = snprintf(msg, sizeof(msg), "%s>%s%s::%s:%s", cfg.callsign, destOf(cfg),
+                 ruta.c_str(), addr, m);
     if (n <= 0 || (size_t)n >= sizeof(msg)) return -100;
     // only the first metadata frame listens first (burst optimization)
     st = aprsSendTextFrame(cfg, msg, (size_t)n, false, false);
@@ -1806,9 +2157,8 @@ void aprsHandleRadioPacket(const uint8_t *data, size_t len, float rssi, float sn
   String text;
   text.reserve((unsigned int)(len - 3));
   for (size_t i = 3; i < len; i++) text += (char)data[i];
-  if (text.indexOf("NOGATE") >= 0) return;
-  if (text.indexOf(":}") != -1) return;  // third-party: out of scope
 
+  if (memchr(data + 3, 0, len - 3) != nullptr) return;   // un byte 0 no existe en APRS
   int gt = text.indexOf('>');
   int colon = text.indexOf(':');
   if (gt <= 0 || colon <= gt + 1) return;  // malformed
@@ -1819,6 +2169,9 @@ void aprsHandleRadioPacket(const uint8_t *data, size_t len, float rssi, float sn
   gLastFrom[sizeof(gLastFrom) - 1] = '\0';
   if (sender == cfg.callsign) return;  // never repeat ourselves
   if (isBlacklisted(cfg, sender)) return;
+#ifdef CON_IGATE
+  igateOida(sender.c_str(), text.c_str());
+#endif
 
   // USB TNC mode: mirror every valid frame to the host (APRSdroid TNC2).
   tncOutputFrame(text.c_str());
@@ -1832,36 +2185,65 @@ void aprsHandleRadioPacket(const uint8_t *data, size_t len, float rssi, float sn
                          ? "Bcn"
                          : (info0 == ':') ? "Msg" : "Pkt";
   displayNoteRx(sender.c_str(), rssi, snr, kind);
-  heardPush(sender.c_str(), rssi, snr, text.c_str() + colon + 1);
+  const String cabecera = text.substring(gt + 1, colon);   // "DESTINO,RUTA": un '*' = repetida
+  heardPush(sender.c_str(), rssi, snr, cabecera.c_str(), text.c_str() + colon + 1,
+            cabecera.indexOf('*') < 0);
   flogLine("RX %s %s rssi%.0f snr%.1f", sender.c_str(), kind, rssi, snr);
 
   // Messages ("::ADDRESSEE :..."): those addressed to us go to the
   // remote-control/query handler and are never repeated; messages for other
   // stations fall through and are digipeated like any other frame (CA2RXU).
   String info = text.substring(colon + 1);
-  if (info0 == ':') {
+  if (info0 == '}') {
+#ifdef CON_IGATE
+    igateOyeOtroIgate(sender.c_str(), info.c_str());
+#endif
+    // ★ LO QUE UN iGATE BAJA DE INTERNET viene metido dentro de otro paquete ("tercera
+    //   parte", APRS101 cap. 17):   IGATE>APRS,WIDE1-1:}EA2OY-7>APRS,TCPIP,IGATE*::NODO  :texto
+    //   Se saca quien lo escribio DE VERDAD y se atiende como si hubiera llegado por radio.
+    //   Solo mensajes: lo demas (posiciones de Internet) no se escucha ni se repite.
+    //   ★ Quien escribe desde Internet NO demuestra quien es (la contrasena de APRS-IS se
+    //     calcula con una cuenta publica). Por eso lo que cambia algo va firmado.
+    const int gt2 = info.indexOf('>');
+    const int dp2 = info.indexOf(':');
+    if (gt2 <= 1 || dp2 <= gt2 + 1) return;
+    const String autor = info.substring(1, gt2);
+    const String dentro = info.substring(dp2 + 1);
+    if (dentro.length() < 2 || dentro[0] != ':' || !callsignValid(autor.c_str())) return;
+    if (strcasecmp(autor.c_str(), cfg.callsign) == 0) return;   // un eco de lo nuestro
+    if (isBlacklisted(cfg, autor)) return;
+    // Por autor y texto, no por iGate: dos iGates cercanos bajan el mismo mensaje.
+    if (dedupeCheckAndInsert(autor, dentro.substring(1))) return;
+#ifdef CON_IGATE
+    igateAnotaVia(autor.c_str(), true);   // esta en Internet: si tenemos red, se le contesta por ahi
+#endif
+    if (handleRemoteMessage(cfg, autor, dentro)) return;
+  } else if (info0 == ':') {
     if (dedupeCheckAndInsert(sender, text.substring(colon + 2))) return;
-    int c2 = info.indexOf(':', 1);
-    String addressee = (c2 < 0) ? info.substring(1) : info.substring(1, c2);
-    addressee.trim();
-    if (strcasecmp(addressee.c_str(), cfg.callsign) == 0) {
-      if (handleRemoteMessage(cfg, sender, info)) return;  // consumed
-      // not handled: fall through and digipeat it (CA2RXU)
-    }
+#ifdef CON_IGATE
+    igateAnotaVia(sender.c_str(), false);
+#endif
+    if (handleRemoteMessage(cfg, sender, info)) return;  // consumed
+    // not for us, or not handled: fall through and digipeat it (CA2RXU)
   } else {
-    // Dedupe key: sender + info tail (skip ":" and the APRS type byte), as CA2RXU.
-    if (dedupeCheckAndInsert(sender, text.substring(colon + 2))) return;
+    if (tramaRepetida(text, gt, colon)) return;
   }
 
+  uint8_t modoDigi = cfg.digiMode;
+#ifdef CON_IGATE
+  // De los datos tal como llegaron: un String se cortaria en un byte 0.
+  igateSube(cfg, (const char *)data + 3, len - 3, rssi, snr);
+  if (modoDigi == 0 && igateDigiDeRespaldo(cfg)) modoDigi = 1;
+#endif
   // Digipeater only when enabled and not in tracker-only mode.
-  if (cfg.digiMode == 0 || cfg.mode == 1) return;
+  if (modoDigi == 0 || cfg.mode == 1) return;
 
   // Address part "SRC>DST," plus rewritten path plus ":INFO"
   int comma = text.indexOf(',');
   String digiPath;
   if (comma > gt + 1 && comma < colon) {
     digiPath = text.substring(comma + 1, colon);
-    digiPath = buildDigiPath(cfg, digiPath);
+    digiPath = buildDigiPath(cfg, digiPath, modoDigi);
     if (digiPath.length() == 0) return;  // nothing for us to repeat
   } else {
     return;  // no path -> no hop available
@@ -1871,7 +2253,16 @@ void aprsHandleRadioPacket(const uint8_t *data, size_t len, float rssi, float sn
   String outText = text.substring(0, comma + 1) + digiPath + text.substring(colon);
   if (outText.length() > 240) return;
 
-  int16_t st = aprsSendTextFrame(cfg, outText.c_str(), outText.length());
+  // TURNO AL AZAR antes de repetir (2026-12-24, idea de radiohound/lora-aprs-digi). Todos los
+  // repetidores que oyen un paquete acaban de recibirlo en el MISMO instante: escuchaban a la
+  // vez, encontraban el canal libre a la vez y se pisaban. De 0 a 4 turnos de 12 simbolos, lo
+  // que tarda el siguiente en notar que otro ha empezado (en SF12, 1,6 s como mucho).
+  if (cfg.cadActive) {
+    const uint32_t turno =
+        (uint32_t)(12.0f * (float)(1UL << cfg.spreadingFactor) / cfg.signalBandwidthKhz);
+    delay(turno * (uint32_t)random(0, 5));
+  }
+  int16_t st = aprsSendTextFrame(cfg, outText.c_str(), outText.length(), false, true, true);
   if (st == RADIOLIB_ERR_NONE) {
     gDigiCount = (gDigiCount + 1) % 10000;  // wrap (display/telemetry)
     displayNoteDigi(sender.c_str(), rssi, snr);

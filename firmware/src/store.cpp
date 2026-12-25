@@ -7,8 +7,10 @@
 // License: GPL-3.0
 
 #include "store.h"
+#include "nvm.h"
 
 #include "power.h"
+#include "remoto.h"   // un cambio a prueba no se graba hasta que se confirma
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -42,34 +44,8 @@ uint32_t crc32(const uint8_t *data, size_t len) {
   return ~crc;
 }
 
-void nvmcWaitReady() {
-  while (!NRF_NVMC->READY) {
-  }
-}
-
-void nvmcErasePage(uint32_t addr) {
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een;
-  nvmcWaitReady();
-  NRF_NVMC->ERASEPAGE = addr;
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
-}
-
-void nvmcWriteWords(uint32_t addr, const uint32_t *words, size_t count) {
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen;
-  nvmcWaitReady();
-  for (size_t i = 0; i < count; i++) {
-    *(volatile uint32_t *)addr = words[i];
-    addr += 4;
-    nvmcWaitReady();
-  }
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
-}
-
 void readPage(uint32_t addr, uint8_t *out) {
-  memcpy(out, (const void *)addr, kPageSize);
+  memcpy(out, nvmPtr(addr), kPageSize);
 }
 
 // Returns the page index with the valid snapshot (0/1) or -1 when none valid.
@@ -127,6 +103,10 @@ bool storeSave(const DigiConfig &cfg) {
 
   JsonDocument doc;
   configToJson(cfg, doc.to<JsonObject>());
+#ifdef CON_IGATE
+  configSecretosAJson(cfg, doc.as<JsonObject>());
+#endif
+  remotoAntesDeGuardar(doc.as<JsonObject>());
   String json;
   serializeJson(doc, json);
   if (json.length() == 0 || json.length() > kMaxPayload) return false;
@@ -156,16 +136,15 @@ bool storeSave(const DigiConfig &cfg) {
   memcpy(page + kHeaderSize, json.c_str(), json.length());
 
   uint32_t addr = (target == 0) ? kPageAddr0 : kPageAddr1;
-  nvmcErasePage(addr);
-  // Write in aligned words; kPageSize is 4-aligned.
-  nvmcWriteWords(addr, (const uint32_t *)page, kPageSize / 4);
-
+  // Si la escritura falla no pasa nada con lo anterior: esta en la OTRA pagina.
+  const bool ok = nvmBorra(addr) && nvmEscribe(addr, (const uint32_t *)page, kPageSize / 4) &&
+                  memcmp(nvmPtr(addr), page, kHeaderSize + json.length()) == 0;
   free(buf);
-  return true;
+  return ok;
 }
 
 bool storeWipe() {
-  nvmcErasePage(kPageAddr0);
-  nvmcErasePage(kPageAddr1);
-  return true;
+  remotoBorraTodo();   // la clave del control remoto y los numeros gastados
+  const bool a = nvmBorra(kPageAddr0);
+  return nvmBorra(kPageAddr1) && a;
 }

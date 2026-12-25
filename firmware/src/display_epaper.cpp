@@ -76,6 +76,8 @@ void displayBacklightTick(uint32_t nowMs) { (void)nowMs; }
 void displayBeep() {}
 void menuNavigate() {}
 
+void displayMensaje(const char *, const char *) {}
+bool displayMensajeAbierto() { return false; }
 void displayPopupWait(const char *text, uint32_t totalMs) {
   (void)text;
   (void)totalMs;

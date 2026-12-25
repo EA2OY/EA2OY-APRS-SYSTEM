@@ -40,7 +40,11 @@ MEMORY
    *   SoftDevice depende de como este construido el suyo. Si algun dia el Bluetooth no
    *   arranca en una placa con este guion, esto es lo primero que hay que mirar (el arranque
    *   de la aplicacion devuelve por donde empieza la RAM libre). */
-  RAM (rwx) :  ORIGIN = 0x20004260, LENGTH = 0x20040000 - 0x20004260
+  /* ★ 2026-12-24: OTRA VEZ 0x20006000. Lo de arriba esta al reves: el SoftDevice usa desde
+   * 0x20000000 hasta ORIGIN, asi que bajar ORIGIN le QUITA sitio. Con 0x20004260 la pila de
+   * Bluefruit (MTU 247, tabla GATT) no cabe. Es el valor del core de Adafruit, de Meshtastic y
+   * de F4LEK, que tiene el Bluetooth funcionando en un T-Echo con esta misma v7. */
+  RAM (rwx) :  ORIGIN = 0x20006000, LENGTH = 0x20040000 - 0x20006000
 }
 
 SECTIONS

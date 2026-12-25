@@ -8,7 +8,7 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <RadioLib.h>
-#include <nrf.h>
+#include "chip.h"
 #include <string.h>
 
 #include "aprs.h"
@@ -20,10 +20,13 @@
 #include "gps.h"
 #include "haptic.h"
 #include "pins_board.h"
+#include "igate.h"
 #include "power.h"
 #include "protocol.h"   // usbBombeoResumen() para el comando de taller `usb`
 #include "radio.h"
+#include "remoto.h"     // `clave` y `remoto`: las ordenes firmadas por radio
 #include "sensors.h"
+#include "web_nodo.h"
 #include "store.h"
 #include "tnc.h"
 #include "tracker.h"
@@ -58,8 +61,15 @@ Stream &hostStream(CliOrigen origen) {
   return gSalidaHost;
 }
 
-void cmdPing(const DigiConfig &cfg, String &out) {
+void cmdPing(const DigiConfig &cfg, String &out, bool porRadio) {
   char b[180];
+  if (porRadio) {   // que quepa en un solo mensaje APRS
+    snprintf(b, sizeof(b), "PONG %s %s %.2fV %lum RX%lu TX%lu", APP_BUILD_NUM, cfg.callsign,
+             sensorsBatteryVolt(gSensorCache), (unsigned long)(millis() / 60000),
+             (unsigned long)radioRxCount(), (unsigned long)radioTxCount());
+    out = b;
+    return;
+  }
   snprintf(b, sizeof(b),
            "PONG v%s %s | %s | Bat: %.2fV | UP: %lus | RX:%lu TX:%lu DG:%lu",
            APP_VERSION_STR, APP_BUILD_NUM, cfg.callsign, sensorsBatteryVolt(gSensorCache),
@@ -105,6 +115,9 @@ void cmdStatus(const DigiConfig &cfg, String &out) {
     out += String(gSensorCache.pressHpa, 0);
   }
   out += cfg.txDisabled ? " MUTED" : " LIVE";
+#ifdef CON_IGATE
+  if (cfg.igateOn) out += igateListo() ? " IG:ok" : " IG:no";
+#endif
 }
 
 void cmdBat(const DigiConfig &cfg, String &out) {
@@ -118,15 +131,11 @@ void cmdBat(const DigiConfig &cfg, String &out) {
 }
 
 void cmdResetReason(String &out) {
-  uint32_t r = NRF_POWER->RESETREAS;
+  // El registro del chip lo borra el propio core al arrancar: hay que preguntar a su copia
+  // (leyendo NRF_POWER->RESETREAS salia siempre 0, tambien tras un reinicio del vigilante).
+  uint32_t r = 0;
   char b[120];
-  const char *why = "?";
-  if (r & POWER_RESETREAS_OFF_Msk) why = "systemoff";
-  else if (r & POWER_RESETREAS_LPCOMP_Msk) why = "lpcomp";
-  else if (r & POWER_RESETREAS_DOG_Msk) why = "watchdog";
-  else if (r & POWER_RESETREAS_RESETPIN_Msk) why = "pin";
-  else if (r & POWER_RESETREAS_SREQ_Msk) why = "soft-request";
-  else if (r & POWER_RESETREAS_VBUS_Msk) why = "usb";
+  const char *why = motivoReinicio(&r);
   snprintf(b, sizeof(b), "RESETREAS 0x%X (%s)", (unsigned)r, why);
   out = b;
 }
@@ -196,13 +205,7 @@ bool typedSet(DigiConfig &cfg, const String &key, const String &val,
 }
 
 String helpText(CliOrigen origen) {
-  // Por radio solo se listan los comandos que CABEN y que no inundan el canal: el texto
-  // entero son ~1 KB y por radio eso es un mensaje larguisimo. Por el cable y por Bluetooth
-  // se lista todo igual, porque son el mismo puerto visto de dos maneras.
-  if (origen == CliOrigen::Rf) {
-    return "CMDS: ping status bat rxlog | set <k> <v> | mute unmute beacon | "
-           "reboot/reset confirm (reinicio) | factory_reset confirm (fabrica) | help";
-  }
+  (void)origen;   // la ayuda por radio la da remoto.cpp: alli la lista es otra
   return "CMDS:\nping | status | bat | reset_reason | rxlog | diag | usb | ble\n"
          "set <clave> <valor> | mute | unmute | beacon | wx | trkbeacon\n"
          "msg [destino texto] | bul [0-9] <texto> | obj <nombre> <lat> <lon> [texto]\n"
@@ -212,9 +215,14 @@ String helpText(CliOrigen origen) {
          "log dump | log stats | log clear | log on|off | gps info|send|coldstart\n"
          "reboot confirm | reset confirm (reinicio suave, NO borra nada)\n"
          "factory_reset confirm (borra la config; conserva callsign+managers+remote)\n"
+         "remoto <destino> <orden> (orden firmada por radio) | clave ?|nueva|<texto>\n"
          "wipe confirm | dfu confirm  (SOLO POR EL CABLE: por Bluetooth se rechazan)\n"
          "help [comando|clave] | <cmd> ?\n"
          "Por Bluetooth se puede hacer todo lo del cable MENOS grabar el firmware.\n"
+#ifdef CON_IGATE
+         "igate | como va la conexion con Internet\n"
+         "wifi [on|off] | la red propia para configurarlo con el movil\n"
+#endif
          "Claves: ver docs/protocol_config_v1.md (cualquier clave de config)";
 }
 
@@ -238,12 +246,51 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
   cmd.trim();
   if (cmd.length() == 0) return "ERR: vacio (help)";
 
+  // ★ POR RADIO, SOLO LO DE LA LISTA. Quien llama (remoto.cpp / aprs.cpp) ya lo ha mirado;
+  //   esto es la segunda cerradura: un comando nuevo que se anada aqui abajo NO queda
+  //   abierto al aire por olvido. Los ajustes y los reinicios los lleva remoto.cpp.
+  if (porRadio) {
+    String v = cmd;
+    v.toLowerCase();
+    if (!remLecturaSuelta(v.c_str()) && v != "mute" && v != "unmute" && v != "beacon")
+      return "ERR no se admite por radio";
+  }
+
   int sp = cmd.indexOf(' ');
   String verb = (sp < 0) ? cmd : cmd.substring(0, sp);
   String verbKey = verb;  // original case: config keys are case-sensitive
   String rest = (sp < 0) ? "" : cmd.substring(sp + 1);
   rest.trim();
   verb.toUpperCase();
+
+  // La clave del control remoto solo se toca con el cable: ni por Bluetooth ni por radio.
+  if (verb == "CLAVE") {
+    if (origen != CliOrigen::Usb) return "ERR: la clave solo se pone por el cable USB";
+    return remotoOrdenClave(cfg, rest);
+  }
+#ifdef CON_IGATE
+  if (verb == "IGATE") {
+    char b[160];
+    igateTexto(b, sizeof(b));
+    return b;
+  }
+#endif
+#ifdef CON_IGATE
+  if (verb == "WIFI") {
+    rest.toLowerCase();
+    if (rest == "on" || rest == "off") {
+      if (!webPropia(cfg, rest == "on")) return "ERR: apagado en los ajustes (set webModo 1)";
+    } else if (rest.length() > 0 && rest != "?") {
+      return "ERR: wifi | wifi on | wifi off";
+    }
+    char b[240];
+    webTexto(cfg, b, sizeof(b), origen == CliOrigen::Usb ? WebDi::Todo
+                                : porRadio               ? WebDi::SoloPropia
+                                                         : WebDi::SinClave);
+    return b;
+  }
+#endif
+  if (verb == "REMOTO") return remotoOrdenRemoto(cfg, rest);
 
   // "<cmd> ?" -> usage, or current value when the verb is a config key
   if (rest == "?" || rest == "HELP") {
@@ -288,16 +335,8 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
 
   if (verb == "HELP") return helpText(origen);
 
-  // rate limit pings over RF (NavaCLI urgent pattern)
-  if (verb == "PING" && porRadio) {
-    static uint32_t lastPing = 0;
-    uint32_t now = millis();
-    if (now - lastPing < 10000) return "";
-    lastPing = now;
-  }
-
   if (verb == "PING") {
-    cmdPing(cfg, out);
+    cmdPing(cfg, out, porRadio);
     return out;
   }
   if (verb == "STATUS" || verb == "GET") {
@@ -501,7 +540,7 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
     wb[0] = 'w';
     wb[1] = (rest == "0") ? '0' : '1';
     displayDiagTexto(wb, sizeof(wb));
-    static char wr[32];
+    static char wr[48];
     snprintf(wr, sizeof(wr), "EPD ventana = %s",
              (wb[1] == '1') ? "si (solo lo que cambia)" : "no (pantalla entera)");
     return wr;
@@ -544,10 +583,11 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
       const GpsData &g = gpsGet();
       char b[160];
       snprintf(b, sizeof(b),
-               "GPS %s [%s] fix=%d vista=%u senal=%u usados=%u sat=%s sent=%s",
+               "GPS %s [%s] fix=%d vista=%u senal=%u usados=%u frases=%s %s reinicios=%u",
                gpsPowered() ? "on" : "off", gpsVendor(), g.fix ? 1 : 0,
                (unsigned)g.satsInView, (unsigned)g.bestSnr, (unsigned)g.sats,
-               gpsSeenSentences(), g.timeValid ? "hora ok" : "sin hora");
+               gpsSeenSentences(), g.timeValid ? "hora ok" : "sin hora",
+               (unsigned)gpsReinicios());
       return b;
     }
     if (rest.startsWith("send ")) {
@@ -755,17 +795,17 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
   }
   if (verb == "MUTE") {
     cfg.txDisabled = true;
-    storeSave(cfg);
+    const bool ok = storeSave(cfg);
     radioSetMuted(true);
     displayNoteTx("MUTE");
-    return "MUTED";
+    return ok ? "MUTED" : "MUTED (sin grabar: bateria baja)";
   }
   if (verb == "UNMUTE") {
     cfg.txDisabled = false;
-    storeSave(cfg);
+    const bool ok = storeSave(cfg);
     radioSetMuted(false);
     displayNoteTx("UNMUTE");
-    return "UNMUTED";
+    return ok ? "UNMUTED" : "UNMUTED (sin grabar: bateria baja)";
   }
   if (verb == "KISSOFF") {
     // PAUSA DEL MODO KISS (override del operador, 2026-09-15). Con el selector en
@@ -815,6 +855,9 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
       return "ERR: el modo grabacion necesita el cable USB (no se puede completar por "
              "Bluetooth ni por radio)";
     }
+#ifdef PLACA_ESP32
+    return "ERR: esta placa no usa UF2: se graba por el cable con esptool";
+#else
     if (rest != "confirm") return "ERR: dfu confirm (entra en bootloader UF2)";
     // El aviso sale por la misma puerta que las respuestas (cable o Bluetooth), y se le da un
     // respiro corto antes de desaparecer en el cargador.
@@ -823,6 +866,7 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
     delay(100);
     enterUf2Dfu();
     return "";  // never reached
+#endif
   }
   if (verb == "BLE") {
     // Comando de taller (2026-09-17): una sola palabra de escribir, y contesta todo lo que
@@ -847,6 +891,15 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
     radioSetMuted(cfg.txDisabled);
     radioApplyPower(cfg.powerDbm);
     char b[128];
+    // Se ensena lo que ha QUEDADO: los numeros fuera de rango se recortan, y antes contestaba
+    // "OK msgRetries=99" habiendo guardado 5.
+    {
+      JsonDocument doc;
+      configToJson(cfg, doc.to<JsonObject>());
+      JsonVariantConst v = doc[key.c_str()];
+      if (v.is<long>()) val = String(v.as<long>());
+    }
+    if (configEsSecreta(key.c_str())) val = "(guardada)";
     snprintf(b, sizeof(b), "OK %s=%s%s", key.c_str(), val.c_str(),
              saved ? "" : " (not saved)");
     return b;
@@ -867,22 +920,13 @@ String cliExecute(DigiConfig &cfg, const char *line, CliOrigen origen) {
   if (verb == "FACTORY_RESET") {
     if (rest != "confirm") return "ERR: factory_reset confirm";
     // Factory defaults PRESERVING the access layer (NavaTastic resilience.bin idea)
-    char keepCall[16], keepMgrs[64];
-    bool keepRemote = cfg.remoteEnabled;
-    strncpy(keepCall, cfg.callsign, sizeof(keepCall) - 1);
-    keepCall[sizeof(keepCall) - 1] = 0;
-    strncpy(keepMgrs, cfg.managers, sizeof(keepMgrs) - 1);
-    keepMgrs[sizeof(keepMgrs) - 1] = 0;
-    cfg = DigiConfig();
-    strncpy(cfg.callsign, keepCall, sizeof(cfg.callsign) - 1);
-    strncpy(cfg.managers, keepMgrs, sizeof(cfg.managers) - 1);
-    cfg.remoteEnabled = keepRemote;
+    configDeFabricaConAcceso(cfg);
     storeSave(cfg);
     radioSetMuted(cfg.txDisabled);
     return "OK factory_reset (acceso conservado: callsign+managers+remote)";
   }
   if (verb == "WIPE") {
-    if (porRadio) return "ERR: wipe solo por el cable USB";
+    if (origen != CliOrigen::Usb) return "ERR: wipe solo por el cable USB";
     if (rest != "confirm") return "ERR: wipe confirm";
     storeWipe();
     cfg = DigiConfig();

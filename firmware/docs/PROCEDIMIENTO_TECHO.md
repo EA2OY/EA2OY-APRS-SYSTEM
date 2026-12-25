@@ -83,7 +83,8 @@ comando. Nuestro firmware **no lleva ningún indicativo grabado a propósito**: 
 en el nodo y la pone quien lo usa.
 
 > **Nota técnica para no confundirse después**: nuestro firmware guarda la configuración en
-> `0xE8000`/`0xE9000` y el registro de viaje en `0xC8000-0xE7FFF`. Los ajustes del firmware viejo
+> `0xE8000`/`0xE9000` y el registro de viaje en `0xC8000-0xE7FFF` (hasta el b164; después acaba en
+> `0xE4FFF`: `0xE5000`/`0xE6000` son la clave del control remoto y `0xE7000` la última posición). Los ajustes del firmware viejo
 > siguen en la flash (en `0xF0000`) pero **nadie los lee**: no molestan ni se mezclan.
 ---
 

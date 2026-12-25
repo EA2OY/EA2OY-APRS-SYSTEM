@@ -6,9 +6,10 @@
 // License: GPL-3.0
 
 #include "lastpos.h"
+#include "nvm.h"
 
 #include <Arduino.h>
-#include <nrf.h>
+#include "chip.h"
 #include <string.h>
 
 namespace {
@@ -59,32 +60,6 @@ uint32_t crc32(const uint8_t *data, size_t len) {
   return ~crc;
 }
 
-void nvmcWaitReady() {
-  while (!NRF_NVMC->READY) {
-  }
-}
-
-void nvmcErasePage(uint32_t addr) {
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Een;
-  nvmcWaitReady();
-  NRF_NVMC->ERASEPAGE = addr;
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
-}
-
-void nvmcWriteWords(uint32_t addr, const uint32_t *words, size_t count) {
-  nvmcWaitReady();
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Wen;
-  nvmcWaitReady();
-  for (size_t i = 0; i < count; i++) {
-    *(volatile uint32_t *)addr = words[i];
-    addr += 4;
-    nvmcWaitReady();
-  }
-  NRF_NVMC->CONFIG = NVMC_CONFIG_WEN_Ren;
-}
-
 // Offset del CRC dentro de la estructura: todo lo que va DETRAS del campo crc.
 constexpr size_t kCrcOffset = offsetof(Stored, latE7);
 
@@ -94,7 +69,7 @@ bool lastPosLoad() {
   gLoaded = true;
   gValid = false;
 
-  memcpy(&gStored, (const void *)kPageAddr, sizeof(gStored));
+  memcpy(&gStored, nvmPtr(kPageAddr), sizeof(gStored));
 
   if (gStored.magic != kMagic || gStored.version != kVersion) return false;
 
@@ -184,12 +159,12 @@ bool lastPosSave(const GpsData &g, bool force) {
   const uint32_t *w = (const uint32_t *)&s;
   const size_t words = (sizeof(Stored) + 3) / 4;
 
-  nvmcErasePage(kPageAddr);
-  nvmcWriteWords(kPageAddr, w, words);
+  nvmBorra(kPageAddr);
+  nvmEscribe(kPageAddr, w, words);
 
   // Comprobacion de lectura: si no cuadra, no damos la posicion por buena.
   Stored back;
-  memcpy(&back, (const void *)kPageAddr, sizeof(back));
+  memcpy(&back, nvmPtr(kPageAddr), sizeof(back));
   const bool ok = (back.magic == kMagic && back.crc == s.crc &&
                    back.latE7 == s.latE7 && back.lonE7 == s.lonE7);
 
@@ -202,7 +177,7 @@ bool lastPosSave(const GpsData &g, bool force) {
 }
 
 bool lastPosWipe() {
-  nvmcErasePage(kPageAddr);
+  nvmBorra(kPageAddr);
   gValid = false;
   gLoaded = true;
   gEverWrote = false;

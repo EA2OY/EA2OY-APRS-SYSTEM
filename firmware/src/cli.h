@@ -9,11 +9,11 @@
 //          reinicia el nodo en el cargador UF2, y el cargador solo se maneja con el cable
 //          puesto: por el aire el nodo se quedaria fuera de juego sin forma de terminar. Se
 //          RECHAZA con un motivo claro. `wipe` (borrado total + reinicio) se rechaza igual.
-//   Rf  -> un mensaje APRS por radio: lo minimo, para no inundar el canal. Sigue como estaba
-//          (aqui estaba el antiguo `viaRemote=true`).
+//   Rf  -> un mensaje APRS por radio: SOLO lo de la lista de remoto_nucleo.cpp. Lo que cambia
+//          algo exige firma (remoto.h); aqui se vuelve a cerrar, por si acaso.
 //
 // Destructive policy (operator-approved):
-//   reboot / reset  -> allowed (remote too) but require "confirm"; both do a
+//   reboot / reset  -> require "confirm" (by radio: signed, see remoto.cpp); both do a
 //                      SOFT reboot, config intact ("reset" used to wipe: it no
 //                      longer does, see factory_reset below)
 //   factory_reset   -> factory defaults PRESERVING callsign+managers+remoteEnabled

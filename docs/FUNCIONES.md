@@ -11,7 +11,7 @@
 >   está apagado en repetidor puro).
 
 
-Firmware APRS-LoRa para placas **Faketec (nRF52840)** con radio **HT-RA62** o **E22P-433M30S**.
+Firmware APRS-LoRa para placas **Faketec**, **LilyGO T-Echo** y, sin probar aún, tres placas con **ESP32**.
 Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador o como las dos cosas a la vez.
 
 ---
@@ -23,9 +23,12 @@ Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador
 - **Silencio total** a un toque: corta toda emisión y sigue escuchando
 
 ## Repetidor
-- **Tres modos**: apagado, solo WIDE1-1, o WIDE1-1 + WIDE2
+- **Cuatro modos**: apagado, solo WIDE1-1, WIDE1-1 + WIDE2, o **solo WIDE2** para sitios muy altos (deja el primer salto a los repetidores de relleno)
+- **Espera un turno al azar antes de repetir**, para que varios repetidores que oyen lo mismo no contesten a la vez
+- **No corta lo que está recibiendo**: ni para transmitir ni para su mantenimiento interno
 - **Reescribe la ruta con tu indicativo**, para que aprs.fi y los demás vean por dónde ha pasado
 - **No repite duplicados**, ni sus propias tramas, ni las marcadas como "no pasar a Internet"
+- **Repite sin alterar nada**: ni los acentos ni las posiciones Mic-E de Kenwood y Yaesu
 - **Lista negra** de indicativos, con comodines
 - **Respeta el orden correcto de la ruta** (no repite tramas mal formadas)
 
@@ -40,6 +43,8 @@ Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador
 - **Una sola configuración para LiPo y NiMH**: los umbrales de apagado y despertar (3,4 V / 3,7 V en las Faketec; **3,2 V / 3,4 V en el T-Echo**, que lleva celda de litio) valen para las dos químicas sin tocar nada
 - **Temperatura, humedad y presión** en la baliza, en texto legible **y** en el formato meteorológico estándar que aprs.fi dibuja como estación del tiempo
 - **Batería** en cada baliza
+- **Comentario solo en una de cada N balizas** (de 1 a 20), para ahorrar aire
+- **Si el canal está ocupado** a la hora de la baliza, se reintenta al minuto
 - **Telemetría estándar APRS** con canales y unidades, para gráficas históricas
 - **Paquete de estado** al arrancar y una vez al día
 - **Temperatura del chip** como referencia de la temperatura dentro de la caja
@@ -56,12 +61,14 @@ Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador
 - **Última posición conocida a mano**: un **doble toque del botón** manda la última posición que el GPS fijó de verdad, **aunque sea de un paseo anterior** (el nodo la recuerda al apagarse). Viaja con **su hora real** — la de cuando se tomó — y con el aviso **«ULTIMA CONOCIDA»** en el comentario, para que quien lo vea sepa que es histórica y no de ahora. Si el nodo nunca ha fijado, no manda nada y lo avisa en pantalla
 - **Ahorro de GPS** (solo en modo repetidor): lo apaga cuando no hace falta y lo despierta antes de cada baliza. En modo rastreador va siempre encendido, para no perder los satélites
 - **Fijar la posición desde el propio aparato, sin teclear números**: una orden del menú enciende el GPS, espera a que fije **lo que haga falta** (sin tope de tiempo), deja que la posición se asiente (20 lecturas seguidas, porque justo después de fijar el receptor da saltos de decenas o cientos de metros) y guarda esa posición como posición fija del repetidor. **Funciona en cualquier modo de trabajo** y no hay que activar nada antes: la operación enciende el GPS y **lo vuelve a apagar al terminar**. Va contando el proceso en la pantalla (satélites a la vista, muestras, barra) y **se puede cancelar con el botón** si no quieres esperar
+- **El GPS se vigila solo**: si se queda mudo o colgado, el nodo lo reinicia
 - **Dormir entre balizas** para excursiones largas sin batería
 
 ## Mensajes
 - **Manda mensajes de texto a otra estación** por radio, como un SMS por APRS: desde el configurador web, por comandos o desde la propia pantalla del nodo
+- **Buzón en el T-Echo**: el mensaje se queda en pantalla hasta que lo ves, se contesta con un toque y se guardan los 6 últimos
 - **Mensaje guardado en el nodo**: se escribe una vez (por web o menú) y se envía al último escuchado con un toque
-- **Reintenta solo si no le contestan**: repite el mensaje cada 30 segundos (las veces que le digas, 3 de fábrica) y avisa en pantalla cuando llega el acuse o cuando se rinde
+- **Reintenta solo si no le contestan**: repite el mensaje al minuto y luego cada 2 minutos (las veces que le digas, 3 de fábrica) y avisa en pantalla cuando llega el acuse o cuando se rinde
 - **Avisa de lo que llega**: acuses, mensajes de otras estaciones y boletines salen en pantalla y quedan en el registro
 - **Boletines**: un mensaje para todos (BLN0-BLN9), útil para avisos en una quedada o un evento
 - **Objetos**: publica un punto con nombre en el mapa de los demás (un puesto de control, un repetidor portátil, un campamento) y bórralo cuando quieras
@@ -85,6 +92,7 @@ Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador
 - **8 pantallas**: estado, últimas recibidas, últimas emitidas, radio, sensores, sistema, estaciones oídas y rastreo
 - **Cambio automático** cada pocos segundos, o a toque
 - **Menú por categorías** manejable **con un solo botón**: modo, GPS, balizas, rastreador, radio, repetidor, APRS, sensores, pantalla, energía, remoto y ajustes
+- **Menú de diario en el T-Echo**: baliza, mensajes, perfil, volver a casa, dormir y apagar de primeras; lo demás, en Ajustes. Abajo dice siempre qué hace cada botón
 - **Avisos en pantalla** de lo que hace el nodo: baliza emitida, trama recibida, repetido, silencio activado…
 - **Indicadores** de emisión/recepción, batería, GPS y silencio
 - **Pantalla de arranque** con nombre, versión, fecha y modo de trabajo
@@ -111,8 +119,22 @@ Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador
 - **Todo se guarda en memoria** y sobrevive a apagones y actualizaciones
 - **Exportar e importar** la configuración en un archivo
 
+## iGate (solo placas con WiFi: LoRa32 V2.1, Heltec V3/V3.2 y T-Beam) — sin probar en placa
+- **Sube a APRS-IS** lo que oye por radio, y la baliza, la telemetría y los mensajes del propio nodo
+- **Baja a la radio los mensajes** para estaciones oídas hace poco, con límite para no ocupar el canal
+- **Dos redes WiFi** y reconexión sola; **repetidor de respaldo** si se cae Internet
+- Balizas del nodo **solo por Internet**, objetos a la radio y datos de señal (`is2-meta`), a elegir
+- La clave de la WiFi y el passcode **no se vuelven a enseñar** ni se cambian por radio
+
+## Configurar por WiFi (las mismas placas) — sin probar en placa
+- **El propio nodo sirve el configurador entero**: se abre con el navegador de cualquier móvil, sin cable y sin Internet
+- **La primera vez crea su red WiFi** y enseña en pantalla el nombre y la clave, distinta en cada nodo
+- **También desde la WiFi de casa**, con contraseña; **si esa WiFi falla, vuelve a crear la suya**
+- **Se apaga sola** a los 15 minutos sin uso y se vuelve a encender desde el menú o con la orden `wifi on`
+- **El borrado total y la grabación siguen siendo solo por el cable**
+
 ## Control y comunicación
-- **Control remoto por radio**: mandar comandos al nodo desde otro equipo APRS, con lista de operadores autorizados
+- **Control remoto por radio**: preguntarle al nodo desde otro equipo APRS (lista de operadores autorizados) y mandarle cambios **firmados con clave**, incluido el indicativo; los delicados van a prueba 10 minutos y se deshacen solos
 - **Acuse de recibo** en las respuestas
 - **Mensajes a otras estaciones**, con acuse automático cuando el destinatario lo pide
 - **Contesta a las consultas APRS** más habituales sobre posición, estado, estaciones oídas y calidad de señal (incluidas las que preguntan qué estaciones ha oído en las últimas horas)
@@ -124,7 +146,8 @@ Pensado para cualquier radioaficionado: funciona como repetidor, como rastreador
 - **Diagnóstico en vivo por USB**: estado completo una vez por segundo, cada trama con su hora exacta y volcado de las sentencias del GPS
 
 ## Instalación
-- **Placas Faketec V1-V6** (nRF52840) con radio **HT-RA62** o **E22P-433M30S**
+- **Placas Faketec V1-V6** (nRF52840) con radio **HT-RA62** o **E22P-433M30S**, y **LilyGO T-Echo y T-Echo Plus**
+- **Placas con ESP32** de 433 MHz (LoRa32 V2.1, Heltec V3/V3.2 y T-Beam con SX1278), **sin probar en placa**: archivo `.bin`
 - **GPS** con encendido y apagado controlados por el firmware
 - **Grabación por doble clic** (archivo UF2) o **por software**, sin abrir la caja ni pulsar botones
 - **Licencia GPL-3.0**: software libre, con el código disponible

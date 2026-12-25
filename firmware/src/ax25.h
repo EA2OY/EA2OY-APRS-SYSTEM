@@ -50,6 +50,11 @@ int ax25ParseAddress(const char *text, char *call, size_t callMax, uint8_t *ssid
 // a frame the host wants transmitted (tnc.cpp): a callsign that fails here
 // produces frames other stations cannot read.
 bool ax25ValidAddress(const char *text);
+// El indicativo de relleno: "NOCALL" o "N0CALL" (con cero), con cualquier terminacion.
+bool ax25SinIndicativo(const char *text);
+// Deja el texto en ASCII imprimible: las letras con tilde pierden la tilde ("Montana") y lo demas
+// se cambia por '.'. Devuelve lo que mide ahora.
+size_t ax25SoloAscii(char *s);
 
 // Build an AX.25 UI frame (no FCS: KISS carries the frame without it).
 //   src/dst: callsigns without SSID, up to 6 characters (case preserved).

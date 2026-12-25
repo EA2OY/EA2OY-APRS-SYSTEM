@@ -10,8 +10,8 @@
 // reinicio, para poder encender el nodo en casa, salir a la calle y poder
 // mandar "por aqui anduve" sin esperar a que el GPS fije otra vez.
 //
-// DONDE: pagina 0xE7000, la ultima libre antes de la configuracion (el registro
-// de viaje ocupa 0xC8000..0xE7FFF y la config 0xE8000/0xE9000). No se toca nada
+// DONDE: pagina 0xE7000, la ultima antes de la configuracion (el registro de viaje
+// ocupa 0xC8000..0xE4FFF, el control remoto 0xE5000/0xE6000 y la config 0xE8000/0xE9000). No se toca nada
 // de lo que ya funciona.
 //
 // CUANDO SE ESCRIBE: solo cuando hay una posicion REAL (fijacion de verdad) y

@@ -12,6 +12,7 @@
 // License: GPL-3.0
 
 #include "tracker.h"
+#include "web_nodo.h"
 
 #include <Arduino.h>
 #include <RadioLib.h>
@@ -71,6 +72,7 @@ constexpr uint32_t kAcquireRetryMs = 60000;  // then retry every minute
 
 uint32_t gLastBeaconMs = 0;
 uint32_t gLastCornerMs = 0;
+uint32_t gNoAntesDe = 0;      // 0 = sin espera; tras un envio fallido, cuando se vuelve a probar
 uint32_t gDistMoveSince = 0;  // sustained movement for the distance trigger
 double gLastLat = 0.0, gLastLon = 0.0;
 float gLastCourse = 0.0f;
@@ -114,6 +116,12 @@ float distMoveKmh(const DigiConfig &cfg) {
 // mientras las tramas de tiempo seguian llegando. Gasta muy poco aire: 15
 // minutos entre tramas es 1/30 del ritmo de marcha.
 constexpr uint32_t kParkedBeaconMs = 15u * 60u * 1000u;
+
+// Al parar, UNA baliza (idea de OK5TVR): si no, el mapa deja hasta 15 min la ultima de la marcha,
+// en otro sitio y con velocidad. Un minuto quieto, para que no cuente un semaforo.
+constexpr uint32_t kStopHoldMs = 60000;
+bool gHaRodado = false;      // se ha movido desde la ultima parada anunciada
+uint32_t gParadoDesde = 0;
 
 uint32_t currentRateMs(const DigiConfig &cfg) {
   if (cfg.smartBeaconPreset > 0 && cfg.smartBeaconPreset < 4) {
@@ -176,6 +184,21 @@ bool beaconDue(const DigiConfig &cfg, const GpsData &g, uint32_t now,
   // a las dos barreras que dejaban al nodo mudo: el silencio de parado y el
   // filtro de distancia minima (un nodo parado nunca recorre la distancia
   // configurada). El disparo por falso movimiento sigue igual de callado.
+  if (moving) gHaRodado = true;
+  if (gDistMoveSince != 0) gParadoDesde = 0;
+  else if (gParadoDesde == 0) gParadoDesde = now | 1u;
+  bool stopDue = false;
+  if (gHaRodado && gParadoDesde != 0 && (int32_t)(now - gParadoDesde) >= (int32_t)kStopHoldMs) {
+    if (gLastSpeedKmh >= moveKmh * 0.5f || gpsDistanceM(gLastLat, gLastLon, g.lat, g.lon) > 50.0f)
+      stopDue = (now - gLastBeaconMs) >= minSpacingMs(cfg);
+    else
+      gHaRodado = false;     // la ultima ya decia donde y quieto
+  }
+  if (stopDue) {
+    if (why) *why = 'S';
+    return true;
+  }
+
   const bool parkedDue = !moving && (now - gLastBeaconMs >= kParkedBeaconMs);
 
   if (cfg.smartBeaconPreset > 0 && cfg.smartBeaconPreset < 4) {
@@ -316,15 +339,13 @@ void gpsManage(const DigiConfig &cfg, uint32_t now, uint32_t nextBeaconInMs) {
   // sobraba, y nadie lo apagaba. Un digipeater de montana a bateria se quedaba
   // con el GPS chupando decenas de mA sin que nadie lo hubiera pedido.
   // Aqui se decide UNA vez, mirando solo el modo y la configuracion actuales.
-  if (needed == gpsPowered()) {
-    // Ya esta como debe estar. Solo queda la logica fina (eco) mas abajo.
-  } else {
-    gpsPower(needed);
-    if (needed) {
-      gGpsOnSince = now;
-      gEcoOffAt = 0;
-      gIdleSince = 0;
-    } else {
+  // ★ Y ENCENDERLO NO SE DECIDE AQUI (2026-12-24): hasta el b164 si, y como esto no sabe que el
+  //   ahorro acaba de apagarlo A PROPOSITO, lo volvia a encender en la vuelta siguiente. El
+  //   "Ahorro de GPS" del repetidor y el descanso tras no encontrar satelites no ahorraban
+  //   nada desde el 2026-09-13. De encenderlo se encarga cada caso de los de abajo.
+  if (!needed) {
+    if (gpsPowered()) {
+      gpsPower(false);
       // Se apaga: se limpian los temporizadores del ahorro para que el proximo
       // encendido empiece de cero y no herede un estado viejo.
       gEcoOffAt = 0;
@@ -332,9 +353,10 @@ void gpsManage(const DigiConfig &cfg, uint32_t now, uint32_t nextBeaconInMs) {
       gMoveSince = 0;
       gMoving = false;
     }
+    gGpsRetryAt = 0;
+    return;
   }
-
-  if (!needed) return;
+  if (cfg.mode != 0) gGpsRetryAt = 0;   // en rastreador no hay descansos heredados
 
   // --- first fix after boot: stay on until it fixes (timeout/retry) ---
   if (!gpsGet().fix) {
@@ -565,7 +587,11 @@ void trackerSetCoordsTick(uint32_t now) {
     return;
   }
 
-  // Hay fijacion: se cuentan lecturas seguidas.
+  // Hay fijacion: se cuentan lecturas seguidas, UNA POR SEGUNDO (el GPS no da mas). Hasta el
+  // b164 se contaba una por vuelta del bucle: los "20 s" eran un instante.
+  static uint32_t ultima = 0;
+  if (gSetCoordsEstado == TRK_COORDS_ASENTANDO && now - ultima < 1000) return;
+  ultima = now;
   gSetCoordsEstado = TRK_COORDS_ASENTANDO;
   gSetCoordsDone++;
 
@@ -599,10 +625,14 @@ void trackerLoop(DigiConfig &cfg, uint32_t now) {
   const GpsData &g = gpsGet();
   if (!gpsPowered() || !g.fix) return;
 
+  // Si no pudo salir (canal ocupado, en silencio...) se vuelve a probar al rato. Antes, en cada
+  // vuelta del bucle: el nodo no hacia otra cosa y el registro se llenaba de "err".
+  if (gNoAntesDe != 0 && (int32_t)(now - gNoAntesDe) < 0) return;
   char why = 0;
   if (!beaconDue(cfg, g, now, &why)) return;
 
   int16_t st = aprsSendTrackerBeacon(cfg, g, why);
+  gNoAntesDe = (st == RADIOLIB_ERR_NONE) ? 0 : ((now + (st == -101 ? 10000u : 60000u)) | 1u);
   if (st == RADIOLIB_ERR_NONE) {
     gLastBeaconMs = now;
     gLastLat = g.lat;
@@ -617,7 +647,12 @@ void trackerLoop(DigiConfig &cfg, uint32_t now) {
 
   // Timed deep sleep between beacons (never on USB, never in "Ambos" mode:
   // the digi must keep repeating). Note: bypasses the GPS eco logic.
-  if (cfg.trackerSleep && cfg.mode != 2 && !powerUsbPresent()) {
+#ifdef CON_IGATE
+  const bool configurando = webEnUso();   // alguien lo esta configurando por WiFi
+#else
+  const bool configurando = false;
+#endif
+  if (cfg.trackerSleep && cfg.mode != 2 && !configurando && !powerUsbPresent()) {
     // Reserve ~60 s for the fresh GPS fix after the reset so the next beacon
     // still fires around the configured interval.
     uint32_t asleep = (uint32_t)cfg.trackerIntervalSecs;

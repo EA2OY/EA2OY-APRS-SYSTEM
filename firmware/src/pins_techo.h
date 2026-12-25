@@ -76,9 +76,10 @@
 //   referencia, y esta COMPROBADO en una placa real (T-Echo Plus, 2026-09-14):
 //   los dos firmwares los nombran desde el punto de vista DEL MODULO GPS, y el core de
 //   Arduino los quiere desde el del MICROCONTROLADOR. La variante de placa
-//   (variants/techo/variant.h) es la que manda para Serial1.#define PIN_GPS_PPS 36     // P1.04
+//   (variants/techo/variant.h) es la que manda para Serial1.
+#define PIN_GPS_PPS 36     // P1.04
 #define PIN_GPS_WAKEUP 34  // P1.02
-#define PIN_GPS_RESET 37   // P1.05
+#define PIN_GPS_RESET 37   // P1.05 (a nivel BAJO reinicia el modulo; ejemplo de LilyGO)
 
 // ------------------------------------------------------------------------ I2C
 #define PIN_I2C_SDA 26     // P0.26
@@ -106,6 +107,7 @@
 // general (PIN_PWR_EN), asi que aqui no hay pin de encendido. El core de Arduino
 // ignora sin mas un pinMode() con un numero fuera de rango, asi que poner -1 es
 // seguro y deja el codigo de gps.cpp tal cual, sin ramas nuevas.
+#undef PIN_GPS_EN
 #define PIN_GPS_EN NO_PIN
 
 // ------------------------------------------ solo en el T-Echo Plus (TEchoPlus)

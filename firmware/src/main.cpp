@@ -17,15 +17,23 @@
 #include "flog.h"
 #include "gps.h"
 #include "haptic.h"
+#include "igate.h"      // iGate por WiFi (solo placas ESP32)
+#include "web_nodo.h"   // configurarlo por WiFi (solo placas ESP32)
+#include "perro.h"      // el vigilante: reinicia el nodo si el programa se atasca
 #include "pins_board.h"
 #include "power.h"
 #include "protocol.h"
 #include "radio.h"
+#include "remoto.h"     // control remoto firmado por radio
 #include "sensors.h"
 #include "store.h"
 #include "tnc.h"
 #include "tracker.h"
 #include "tracks.h"     // tracks de guiado y vuelta a casa (solo aplicacion de T-Echo)
+
+#ifdef PLACA_ESP32
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+#endif
 
 static DigiConfig gConfig;
 static ConfigProtocol gProtocol(gConfig);
@@ -34,6 +42,14 @@ static ConfigProtocol gProtocol(gConfig);
 // Vive aqui fuera del bucle para poder limpiarlo cuando la sesion termina (ver el
 // comentario en loop()): dentro del `if` no habia forma de resetearlo.
 static uint8_t gSetCoordsShown = 255;
+
+// En silencio no sale nada por radio, pero un iGate conectado si puede decir lo suyo por Internet.
+static bool puedeHablar() {
+#ifdef CON_IGATE
+  if (igateListo()) return true;
+#endif
+  return !gConfig.txDisabled;
+}
 
 // --- KISS mode: the host application drives the node ------------------------
 // OPERATOR DECISION (explicit request, 2026-09-13): while the USB TNC bridge is
@@ -165,7 +181,7 @@ static void feedbackPulsacion() {
 //  ★ LA LECCION: **una condicion copiada en tres sitios acaba separandose en dos de ellos.** Ahora
 //    se escribe UNA vez, aqui, y la usan los tres. Si hay que cambiarla, se cambia en un sitio.
 static bool hayPantallaQueNavega() {
-  if (menuIsOpen()) return true;
+  if (menuIsOpen() || displayMensajeAbierto()) return true;
 #ifdef TRACKS_DISPONIBLE
   if (pantallaTracksActiva()) return true;
 #endif
@@ -302,6 +318,11 @@ static void drainButton() { handleButton(); }
 
 
 void setup() {
+  perroCome();   // sobrevive a un reinicio suave: si ya estaba en marcha, que no muerda aqui
+#ifdef PLACA_ESP32
+  setCpuFrequencyMhz(80);
+  Serial.setRxBufferSize(4096);   // una orden larga puede llegar mientras se transmite
+#endif
   Serial.begin(115200);
   /* ★★★ LA ESPERA DEL ARRANQUE: 500 ms, LOS MISMOS QUE LA VERSION QUE FUNCIONA ★★★
      (2026-09-21) Aqui se probo a poner 2500 ms copiando lo que hace el banco de diagnostico
@@ -316,6 +337,7 @@ void setup() {
   delay(500);
   configSetDefaults(gConfig);
   const bool hayConfig = storeLoad(gConfig);
+  remotoInit();   // clave y numeros gastados: solo LEE la flash
   aprsBindConfig(&gConfig);
   tncBindConfig(&gConfig);
   diagBindConfig(&gConfig);
@@ -385,6 +407,8 @@ void setup() {
   sensorsInit(gSensorCache);  // Wire.begin + INA219/AHT20/BMP280 + divider P0.31
   displayInit();              // SSD1306/SH1106 autodetect (before boot popup)
 
+  // Se engancha siempre: si la radio falla ahora, radioLoop() la recupera mas tarde.
+  radioSetRxCallback(aprsHandleRadioPacket);
   // Radio first: if the boot check decides to sleep, the SX1262 must already be
   // initialised so it receives the SPI sleep command (NavaTastic lesson:
   // sleeping before radio init left the SX1262 listening at 5-10 mA).
@@ -394,7 +418,6 @@ void setup() {
       Serial.print(gConfig.frequencyHz);
       Serial.println(" Hz (SF12/BW125/CR4/5)");
     }
-    radioSetRxCallback(aprsHandleRadioPacket);
   } else {
     if (diagTrazaArranque()) {
       Serial.print("radio: init FAILED (err ");
@@ -477,9 +500,12 @@ flogLine("EVT boot v%s %s mode=%u", APP_VERSION_STR, APP_BUILD_NUM,
   //   refrescos completos), y el operador quiere saber YA que el nodo ha arrancado -- sobre
   //   todo desde que se despierta con el boton de RESET, que no da ninguna otra señal.
   hapticAviso(HAP_ARRANQUE);
+
+  perroArranca();   // desde aqui, si el bucle se atasca 120 s, el chip se reinicia solo
 }
 
 void loop() {
+  perroCome();
   static uint32_t lastBeaconMs = 0;
   static uint32_t lastSensorsMs = 0;
   static uint8_t lastLogMode = 255;
@@ -615,6 +641,11 @@ void loop() {
   // KISS path in tnc.cpp) is deliberately OUTSIDE this gate, as are the CLI, the
   // web panel and the OLED menu, which are the operator asking for one packet.
   if (!tncHostDriven()) {
+#ifdef CON_IGATE
+  // Al entrar en el servidor se dice donde esta el nodo, sin esperar a la baliza siguiente. En
+  // silencio no hace falta: la de arranque espera a que haya red (ver puedeHablar).
+  if (!gConfig.txDisabled && igateTocaPresentarse(gConfig, now)) aprsBalizaInternet(gConfig);
+#endif
 
   // Baliza de arranque. CAMBIO DE COMPORTAMIENTO (operador, 2026-09-13):
   //   - modo repetidor (0): igual que siempre. Anuncia su posicion configurada
@@ -638,7 +669,7 @@ void loop() {
   // enciende el bloque de abajo, en cuanto hay fix). Vive aqui, al lado del
   // one-shot del arranque, y en modo 0 nunca se toca.
   static bool gpsOkStatusSent = false;
-  if (radioReady() && !gConfig.txDisabled && !trackerOwnsPosition &&
+  if (radioReady() && puedeHablar() && !trackerOwnsPosition &&
       intervalMs >= 600000u) {
     const bool bootDue = !bootBeaconDone && now >= kBootBeaconDelayMs;
     const bool periodicDue =
@@ -663,6 +694,9 @@ void loop() {
         st = aprsSendBeacon(gConfig);
         sent = true;
       }
+      // Canal ocupado (-101): se reintenta al minuto. Antes esa baliza se perdia hasta el
+      // turno siguiente, que puede ser dentro de 4 horas. (intervalMs >= 10 min, ver arriba.)
+      if (sent && st == -101) lastBeaconMs = now - intervalMs + 60000u;
       if (sent && !tncActive()) {
         Serial.print(F("{\"radio\":\"beacon\",\"auto\":true,\"tx\":"));
         Serial.print(st == RADIOLIB_ERR_NONE ? "true" : "false");
@@ -680,7 +714,7 @@ void loop() {
   // buscando satelites" se quedaba horas en el mapa aunque la posicion ya fuese
   // correcta. Mismos guardas que el aviso de arranque (radio lista, sin mute,
   // aprsCanBeacon) y nunca se repite: con el fix en la mano no vuelve a salir.
-  if (trackerMode && !gpsOkStatusSent && radioReady() && !gConfig.txDisabled &&
+  if (trackerMode && !gpsOkStatusSent && radioReady() && puedeHablar() &&
       gpsPowered() && gpsGet().fix && aprsCanBeacon(gConfig)) {
     gpsOkStatusSent = true;  // one shot: no se repite mientras se mantenga el fix
     aprsSendStatus(gConfig, "GPS OK");
@@ -693,7 +727,7 @@ void loop() {
   constexpr uint32_t kFirstTelemDelayMs = 13000;
   static uint32_t lastTelemMs = 0;
   if (gConfig.sendBatteryTelemetry && gConfig.telemetryIntervalMin > 0 &&
-      radioReady() && !gConfig.txDisabled && now >= kFirstTelemDelayMs) {
+      radioReady() && puedeHablar() && now >= kFirstTelemDelayMs) {
     const uint32_t telemMs = (uint32_t)gConfig.telemetryIntervalMin * 60000u;
     if (lastTelemMs == 0 || now - lastTelemMs >= telemMs) {
       lastTelemMs = now;
@@ -713,7 +747,7 @@ void loop() {
   //   mientras el envio falle (todavia no hay sello de hora del GPS).
   static uint32_t nextWxMs = 0;
   if (gConfig.wxSensorActive && gConfig.wxIntervalMin > 0 && radioReady() &&
-      !gConfig.txDisabled && (int32_t)(now - nextWxMs) >= 0) {
+      puedeHablar() && (int32_t)(now - nextWxMs) >= 0) {
     int16_t wxSt = aprsSendWeather(gConfig);
     nextWxMs = now + ((wxSt == RADIOLIB_ERR_NONE)
                           ? (uint32_t)gConfig.wxIntervalMin * 60000u
@@ -722,7 +756,7 @@ void loop() {
 
   // Status packet: once at boot, then every 24 h (CA2RXU behaviour).
   static uint32_t lastStatusMs = 0;
-  if (gConfig.status[0] != '\0' && radioReady() && !gConfig.txDisabled &&
+  if (gConfig.status[0] != '\0' && radioReady() && puedeHablar() &&
       (lastStatusMs == 0 || now - lastStatusMs >= 86400000u)) {
     lastStatusMs = now;
     aprsSendStatus(gConfig);
@@ -731,6 +765,10 @@ void loop() {
   }  // ============ end of the "no automatic packets in KISS" gate ============
 
   radioLoop();
+#ifdef CON_IGATE
+  igateTick(gConfig, millis());
+  webTick(gConfig, millis());
+#endif
   diagLoop();
   // ★★ EL BOMBEO DEL BLUETOOTH (2026-09-17) ★★
   //   Aqui y no antes: `bleLoop()` empuja al receptor de lineas lo que haya escrito el
@@ -746,6 +784,10 @@ void loop() {
   // Resending an unacknowledged message is a packet the node decides to send on
   // its own, so the same KISS rule applies (see tncHostDriven()).
   if (!tncHostDriven()) aprsMsgTick(gConfig, now);
+  // Las respuestas y el control remoto van FUERA de esa regla: no son paquetes que el nodo
+  // decide mandar, es alguien que ha preguntado o que tiene la clave.
+  aprsRespuestasTick(gConfig, millis());
+  remotoTick(gConfig, millis());
   handleButton();
   drainButton();   // la pantalla se dibuja por I2C: unos ms sin mirar el boton
   displayRefresh(gConfig, radioRxCount(), radioTxCount(), aprsDigiCount(),
